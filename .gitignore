@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.env.*
+.clasp.json
+.clasprc.json
+node_modules/
+*.log
+*.csv
+!soldiers-vault/samples/bank.csv
+!soldiers-vault/samples/loan.csv
+!soldiers-vault/samples/investments.csv
+!soldiers-vault/samples/personal.csv
+*.xlsx
+*.xls
+*.pdf
+*.zip
+private/
