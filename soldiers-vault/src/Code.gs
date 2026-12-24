@@ -1,0 +1,927 @@
+/** @OnlyCurrentDoc */
+const pcodes_={LEND:'Receivable',RECOVER:'Receivable',REIM:'Receivable',BORROW:'Payable',REPAY:'Payable'}
+function pc_(h){const c=String(h||'').split(':')[0];return Object.prototype.hasOwnProperty.call(pcodes_,c)?c:''}
+function personKey_(q){return q.type+' • '+q.name}
+function cents_(v){return Math.round(v*100)/100}
+function verifyPeople_(items,file,end,holds,loans,route,checks){
+ const seen=new Set(),links=new Set(),out=[]
+ const list=(items||[]).slice()
+ if(file)for(const [date,type,name,close] of rows_(file,3)){
+  fail_(date===end,'Use balances as of '+end);list.push({type,name,close})
+ }
+ for(const x of list){
+  const name=String(x.name||'').trim().replace(/\s+/g,' '),type=x.type,link=String(x.link||'').trim(),loss=String(x.loss||0)
+  fail_(['Receivable','Payable'].includes(type)&&safe_(name)&&name.length<=55&&!/[:<>•]/.test(name),'Use a name up to 55 characters and select Receivable or Payable.')
+  const id=type+' '+name.toUpperCase();fail_(!seen.has(id),'Duplicate '+id);seen.add(id)
+  fail_(/^\d+(\.\d{1,2})?$/.test(String(x.close))&&/^\d+(\.\d{1,2})?$/.test(loss),'Enter the closing amount for '+name+' including 0 if settled.')
+  const q={name,type,close:num_(x.close),loss:num_(loss),link},k=personKey_(q)
+  fail_(!q.loss||type==='Receivable','Only a receivable can be written off.')
+  const same=(v)=>String(v).trim().toUpperCase()===name.toUpperCase()
+  if(type==='Payable')fail_(!loans.some(r=>same(r[1])||same(r[2])),'Already included in loans • '+name)
+  if(link){const h=holds.find(r=>r[1]===link&&r[2]==='Other assets');fail_(type==='Receivable'&&h&&!links.has(link)&&h[9]===q.close,'Link each existing Other asset once, using its exact month-end value for '+name);links.add(link)}
+  if(type==='Receivable')fail_(!holds.some(r=>r[2]==='Other assets'&&r[1]!==link&&(same(r[4])||same(r[1]))),'Link the existing holding or remove the duplicate • '+name)
+  fail_(!(k in route),'Account already exists • '+k);route[k]=0;out.push(q)
+ }
+ if(out.length)for(const t of ['Receivable','Payable']){const group=out.filter(q=>q.type===t);if(group.length)checks.push(t+'s • '+group.length+' • ₹'+group.reduce((s,q)=>s+q.close,0).toFixed(2)+' at '+end)}
+ return out
+}
+function checkPersonHint_(h,debit,where){const c=pc_(h);if(!c)return;fail_((c==='REIM'||(c==='LEND'||c==='REPAY')===!!debit)&&(!h.includes(':')||/^[^:]+:[^:]+$/.test(h)&&h.split(':')[1].trim()),where+' • Check the direction or name for '+h)}
+function personGuess_(r,d){const c=pc_(r[6]),t=pcodes_[c],name=String(r[6]).split(':')[1],a=(d.people||[]).filter(q=>q.type===t&&(!name||cleanMemo_(name)===cleanMemo_(q.name)));return a.length===1?[personKey_(a[0]),!!name]:['Select '+t.toLowerCase()+' account',false]}
+function peoplePlan_(rows,d,plan){
+ // Use stable logical account codes even when the display rows move.
+ const people=d.people||[]
+ const snapshots=[...(d.earlierHolds||[]),...(d.holds||[])]
+ const balances=people.map(q=>q.close)
+ for(const month of Object.keys(plan.out).sort().reverse()){
+  const out=plan.out[month], tx=rows.filter(r=>date_(r[0]).slice(0,7)===month)
+  out[17]=0;out[29]=0
+  for(const [i,q] of people.entries()){
+   const asset=q.type==='Receivable',code=asset?17:29,key=personKey_(q)
+   const h=q.link&&snapshots.find(x=>x[1]===q.link&&date_(x[0]).slice(0,7)===month)
+   if(h){balances[i]=h[9];out[85]=cents_((out[85]||0)-h[9]);fail_(out[85]>=0,'Check linked holding '+q.link)}
+   if(balances[i]<0){fail_(rows.some(r=>!r[7]),'Check opening principal for '+key+' in '+month)}
+   else out[code]=cents_(out[code]+balances[i])
+   for(const r of tx)if(r[7]===key){
+    const debit=Number(r[3])>0, amount=Number(debit?r[3]:r[4]), line=asset?(debit?63:64):(debit?66:65)
+    out[line]=cents_((out[line]||0)+amount)
+    balances[i]=cents_(balances[i]+(asset===debit?-amount:amount))
+    r[8]='';r[10]=['Money lent','Money recovered','Money borrowed','Principal repaid'][line-63]+' • '+q.name
+   }
+   if(month===d.period)balances[i]=cents_(balances[i]+q.loss)
+   if(balances[i]<0&&rows.every(r=>r[7]))throw Error('Check principal and closing balance for '+key+' in '+month+'. Record interest separately.')
+  }
+ }
+ let net=0
+ for(const q of d.people||[]){
+  const k=personKey_(q),asset=q.type==='Receivable',paid=rows.filter(r=>r[7]===k),dr=cents_(paid.reduce((s,r)=>s+Number(r[3]),0)),cr=cents_(paid.reduce((s,r)=>s+Number(r[4]),0)),opening=cents_(q.close+(asset?cr-dr:dr-cr)+q.loss)
+  net=cents_(net+cr-dr)
+  if(q.link){plan.accounts=plan.accounts.filter(r=>!(r[1]==='Asset'&&d.holds.some(h=>h[1]===q.link&&h[4]===r[0]&&r[2]===h[2]+' / '+h[3])))}
+
+  plan.accounts.push([k,asset?'Receivable':'Personal borrowing',opening<0?'Check matches / closing':'Opening ₹'+opening.toFixed(2),q.close,'',q.link?'Linked '+q.link:'Month end',d.period])
+  if(q.loss)plan.accounts.push(['Write-off • '+q.name,'Loss','Non-cash',q.loss,'','Memo only',d.period])
+ }
+ if((d.people||[]).length)plan.accounts.push(['Personal transfers','Cash flow','Net received less paid',net,'','Bank',d.period])
+}
+function addReceivable(){peopleDialog_('Receivable')}
+function addPayable(){peopleDialog_('Payable')}
+function manageAccounts(){peopleDialog_('')}
+function peopleDialog_(focus){
+ const b=SpreadsheetApp.getActive(),d=vault_(b);if(!d){b.toast('Run First-time setup first.');return}
+ const data={focus,items:d.people||[],manage:true,end:endPeople_(d.period),links:d.holds.filter(h=>h[2]==='Other assets').map(h=>[h[1],h[4],h[9]])}
+ const page="<!DOCTYPE html><meta charset=\"utf-8\"><style>\nbody{font:14px Arial;color:#17283b;margin:12px}h3{background:#1c4587;color:white;font-size:15px;padding:10px}label{display:inline-block;margin:5px}input,select,textarea{font:14px Arial;padding:7px;border:1px solid #999;background:#faf7ef;max-width:100%;box-sizing:border-box}input[type=number]{width:85px}button,a{display:inline-block;border:0;padding:9px;margin:4px;background:#cde2ff;color:#13315e;font:bold 13px Arial;cursor:pointer;text-decoration:none}button.main{background:#1c4587;color:white}p,li{line-height:1.5}summary{padding:10px;background:#ebebeb;cursor:pointer;font-weight:bold}details{margin:10px 0}textarea{width:99%;height:110px}#msg{padding:8px;background:#fff1d5;white-space:pre-wrap}#msg:empty{display:none}section{padding:6px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}small{color:#46596f}#bar{position:sticky;bottom:0;background:white;padding:7px 0}button:disabled{opacity:.5}\n</style><h3>Money lent and borrowed</h3><p id=\"asof\"></p><small>Use principal still owed at month end. Include settled accounts with ₹0 if money moved this month. Exclude formal loans and assets already uploaded. Pick a unique short name for each account.</small>\n<div id=\"people\"></div><p>Optional • Upload multiple accounts instead of typing them. Include each only once.</p><input type=\"file\" id=\"peopleFile\" accept=\".csv\"><p id=\"peopleHelp\">Use LEND:Arjun or RECOVER:Arjun in the bank Hint column for exact matching. For a debt use BORROW:Meera or REPAY:Meera.</p><p>For a reimbursement already in Other assets, select its holding instead of counting it again. For a write-off, enter the remaining closing balance after the loss and the non-cash amount written off this month. Use zero closing for a settled account.</p><button id=\"save\">Save and refresh reports</button><p id=\"msg\"></p><script>const el=id=>document.getElementById(id),add=(p,tag,text)=>{let a=document.createElement(tag);a.textContent=text||\"\";p.append(a);return a}\nfunction initPeople(data){\n el('asof').textContent='Closing balances on '+data.end\n for(const type of ['Receivable','Payable']){\n const asset=type==='Receivable',parent=add(el('people'),'section'),label=add(parent,'label',asset?'Does anyone owe you money? ':'Do you owe anyone outside registered loans? '),toggle=add(label,'select'),box=add(parent,'div'),list=add(box,'div'),plus=add(box,'button',asset?'+ Add receivable':'+ Add payable')\n toggle.add(new Option('No','0'));toggle.add(new Option('Yes','1'));plus.type='button'\n const append=q=>{\n  const row=add(list,'div');row.style.margin='6px 0';row.dataset.kind=type\n  const n=add(row,'input'),v=add(row,'input');n.placeholder='Person or organisation';n.maxLength=55;n.value=q.name||'';n.readOnly=!!q.name;v.type='number';v.min='0';v.step='0.01';v.placeholder='Closing ₹';v.value=q.close==null?'':q.close;v.style.width='125px'\n  if(asset&&data.manage){const pick=add(row,'select');pick.add(new Option('New / separate',''));pick.style.maxWidth='190px';for(const h of data.links)pick.add(new Option(h[1]+' ₹'+h[2],h[0]));pick.value=q.link||'';pick.onchange=()=>{if(pick.value)v.value=data.links.find(x=>x[0]===pick.value)[2]};const w=add(row,'input');w.type='number';w.min=0;w.step='0.01';w.placeholder='Write-off ₹';w.value=q.loss||'';w.style.width='110px'}\n  if(!q.name){const remove=add(row,'button','Remove');remove.type='button';remove.onclick=()=>{row.remove();if(!list.children.length){toggle.value='0';box.hidden=true}}}\n }\n plus.onclick=()=>append({});const saved=(data.items||[]).filter(x=>x.type===type);saved.forEach(append);toggle.value=saved.length||data.focus===type?'1':'0';toggle.disabled=!!saved.length\n toggle.onchange=()=>{box.hidden=toggle.value==='0';if(!box.hidden&&!list.children.length)append({});for(const x of list.querySelectorAll('input'))x.disabled=box.hidden};toggle.onchange()\n }\n}\nfunction peopleData(){return Array.from(document.querySelectorAll('[data-kind]')).filter(r=>!r.children[0].disabled).map(r=>({type:r.dataset.kind,name:r.children[0].value,close:r.children[1].value,link:r.querySelector('select')?.value||'',loss:r.querySelectorAll('input')[2]?.value||0}))}\nconst read=async input=>{let f=input.files[0];if(!f||!f.name.toLowerCase().endsWith(\".csv\")||f.size>4000000)throw Error(\"Choose a UTF-8 CSV under 4 MB.\");return f.text()}\ninitPeople(/*DATA*/);el('save').onclick=async()=>{const fail=e=>{el('msg').textContent=e.message||String(e);el('save').disabled=false};try{el('save').disabled=true;const f=el('peopleFile');google.script.run.withFailureHandler(fail).withSuccessHandler(()=>google.script.host.close()).savePeople(peopleData(),f.files.length?await read(f):'',/*OLD*/)}catch(e){fail(e)}} </script>"
+ const esc=x=>JSON.stringify(x).replace(/</g,'\\u003c')
+ SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(page.replace('/*OLD*/',()=>esc(data.items)).replace('/*DATA*/',()=>esc(data))).setWidth(825).setHeight(565),'Manage accounts • Money lent and borrowed')
+}
+function endPeople_(m){return Utilities.formatDate(new Date(Date.UTC(+m.slice(0,4),+m.slice(-2),0)),'GMT','dd-MM-yyyy')}
+function savePeople(items,file,old){updateReports_({people:{items,file,old}})}
+function registerPeople_(d,opt,rows){
+ const old=d.people||[];fail_(JSON.stringify(old)===JSON.stringify(opt.old),'Accounts changed. Reopen the dialogue.')
+ for(const q of old){delete d.route[personKey_(q)];if(q.link){const h=d.holds.find(x=>x[1]===q.link);if(h)d.route['Invest • '+h[4]+' ['+h[1]+']']=42}}
+ d.people=verifyPeople_(opt.items,opt.file,endPeople_(d.period),d.holds,d.loans,d.route,[])
+ for(const q of old)fail_(d.people.some(x=>personKey_(x)===personKey_(q)),'Keep existing accounts. Enter zero for settled balances.')
+ for(const q of d.people)if(q.link){const h=d.holds.find(x=>x[1]===q.link),key='Invest • '+h[4]+' ['+h[1]+']';fail_(!rows.some(r=>r[7]===key),'Clear matches to '+key+' before linking.');delete d.route[key]}
+}
+function onInstall(e){onOpen(e)}
+function onOpen(e){
+ SpreadsheetApp.getUi().createAddonMenu().addItem("First-time setup","firstSetup").addItem("Monthly update","monthlyUpdate").addItem("CSV samples & prompts","templates").addItem("Review bank matches","reviewBank").addItem("Refresh reports","refreshReports").addItem("Match learning","matchLearning").addSeparator().addItem('Auto-match blank rows','autoMatch').addItem('Add Receivable','addReceivable').addItem('Add Personal Borrowing','addPayable').addItem('Manage Accounts','manageAccounts').addSeparator().addItem('Add expense type','expenseType').addItem('Import broker balances','brokerCash').addToUi()
+}
+function firstSetup(){dialog_(false)}
+function templates(){dialog_(true)}
+function reviewBank(){const s=SpreadsheetApp.getActive().getSheetByName("Bank Statements");s.activate();const d=vault_(SpreadsheetApp.getActive());s.getRange(d?activeBank_(s,d).index[0]:5,8).activate()}
+const types_=["Home loan","Bike loan","Car loan","Personal loan","Consumer goods loan","Education loan","Gold loan","Other loan","Credit card"]
+const assets_=["Properties","Vehicles","FD / RD","Stocks","Mutual Funds","Gold/Silver","Other assets"]
+const hints_={LEND:'Money lent',RECOVER:'Principal recovered',BORROW:'Money borrowed',REPAY:'Informal principal repaid',HEALTH:'Health & Wellness',REPAIR:'Repairs & Maintenance',BROKER:'Broker cash transfer',SAL:"Salary",FAM:"Family contribution",SELF:"Own transfer","EMI:HOME":"Home loan","EMI:BIKE":"Bike loan","EMI:CAR":"Car loan","EMI:PL":"Personal loan","EMI:CG":"Consumer goods loan",CC:"Credit card","INV:STOCK":"Stocks","INV:MF":"Mutual Funds","INV:FD":"FD / RD","INV:GOLD":"Gold/Silver",GRO:"Groceries",FOOD:"Dining & delivery",EB:"Electricity",RENT:"Rent",INS:"Insurance",MED:"Healthcare",FUEL:"Fuel & travel",SHOP:"Shopping",SUB:"Subscriptions",REF:"Refund",REIM:"Reimbursement",INT:"Interest",FEE:"Bank fees"}
+const samples_=[
+"Date,Transaction Remarks,Debit,Credit,Balance,Hint\n01-01-2026,NEFT Salary,,50000,75000,SAL\n05-01-2026,ECS Home,18760,,56240,EMI:HOME\n07-01-2026,Index fund SIP,5000,,51240,INV:MF\n09-01-2026,DMART,1500,,49740,GRO\n10-01-2026,Advance to Arjun,5000,,44740,LEND:Arjun\n11-01-2026,Arjun payment,,2000,46740,RECOVER:Arjun\n12-01-2026,Meera loan,,4000,50740,BORROW:Meera\n13-01-2026,Return to Meera,1000,,49740,REPAY:Meera\n14-01-2026,Gym,500,,49240,HEALTH\n15-01-2026,Plumbing,200,,49040,REPAIR",
+"Month,Loan ID,Loan Name,Loan Type,Lender,Start Date,Original Principal,Opening Principal,Interest Rate,EMI Paid,Principal Paid,Interest Paid,Prepayment,Other Charges,Closing Principal,Remaining Tenure\n01-2026,HOME01,Home loan,Home loan,HDFC,05-01-2024,2000000,1800000,8,18760,6760,12000,0,0,1793240,156",
+"Valuation Date,Asset ID,Asset Category,Account Name,Holding Name,Instrument ID,Quantity,Unit,Invested Cost,Current Value,Ownership Percentage,Linked Loan ID,Net Broker Funding\n31-01-2026,MF01,Mutual Funds,Groww,Index fund,,150,Units,50000,55000,100,,\n31-01-2026,CASH01,Uninvested Money/Broker Balance,Groww,Broker cash,,,,,3000,100,,0",
+"Balance Date,Type,Name,Closing Balance\n31-01-2026,Receivable,Arjun,3000\n31-01-2026,Payable,Meera,3000"]
+const names_=["Bank","Loan","Investment","Receivables and Payables"]
+const behaviour_=["Essential","Lifestyle","Avoidable","Obligation"]
+function fail_(ok,msg){if(!ok)throw Error(msg)}
+function safe_(x){return typeof x==="string"&&x.trim()&&!/^\s*=/.test(x)&&x.length<1000}
+function date_(d,old){
+ const p=d.split("-"),t=p.slice().reverse().join("-")
+ fail_(/^\d\d-\d\d-\d{4}$/.test(d)&&!isNaN(Date.parse(t))&&new Date(t).toISOString().slice(0,10)===t&&(old||(+p[2]>=2026&&+p[2]<=2030)),"Check date "+d+" (DD-MM-YYYY, reports 2026–2030)")
+ return t
+}
+function num_(v,opt=false,negative=false){
+ if(opt&&v==="")return ""
+ fail_(/^-?\d+(\.\d+)?$/.test(v)&&Math.abs(+v)<1e14&&(negative||+v>=0),"Enter a valid number in the statement")
+ return +v
+}
+function rows_(file,i,account=''){
+ const label=names_[i]+' CSV'+(account?' ('+account+')':'')
+ fail_(typeof file==='string'&&file.length<=4000000,'Use a CSV under 4 MB')
+ const a=Utilities.parseCsv(file.replace(/^\uFEFF/,'').trimEnd()),h=samples_[i].split('\n')[0].split(',')
+ if(i===2&&a.length&&a[0].length===12)h.pop()
+ fail_(a.length>1&&JSON.stringify(a.shift().map(x=>x.trim()))===JSON.stringify(h),'Use the exact '+label+' sample headers and include data.')
+ const fields=[[2,3,4],[6,7,8,9,10,11,12,13,14,15],[6,8,9,10],[3]][i],optional=[[2,3],[6,8,12,13,15],[6,8],[]][i]
+ const issues=[],data=[]
+ a.forEach((r,n)=>{
+  if(r.every(v=>!v.trim()))return
+  const where='Row '+(n+2)+' • '
+  fail_(r.length===h.length&&r.every(x=>x.length<1000&&!/^\s*=/.test(x)),label+' • '+where+'Check column count or formula text.')
+  const row=r.map((x,j)=>i===0&&j===1?x:x.trim())
+  const missing=[]
+  for(const j of fields){
+   let v=row[j]
+   if(!v){if(!optional.includes(j))missing.push(h[j]+' ('+String.fromCharCode(65+j)+')');continue}
+   if((i===1&&j===8)||(i===2&&j===10))v=v.replace(/%$/,'').trim()
+   else if(!(i===1&&j===15)&&!(i===2&&j===6))v=v.replace(/^(?:₹|INR)\s*/i,'')
+   if(/^-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/.test(v))v=v.replace(/,/g,'')
+   if(!/^-?\d+(\.\d+)?$/.test(v)||Math.abs(+v)>=1e14||(+v<0&&!(i===0&&j===4)))issues.push(where+h[j]+' ('+String.fromCharCode(65+j)+') needs a valid number.')
+   else row[j]=v
+  }
+  if(i===0&&!row[2]&&!row[3])missing.push('Debit or Credit (C or D)')
+  if(missing.length)issues.push(where+'Missing '+missing.join(', '))
+  data.push(row)
+ })
+ fail_(!issues.length,label+'\n'+issues.slice(0,6).join('\n')+(issues.length>6?'\nAnd '+(issues.length-6)+' more.':'')+'\nCheck the statement and reselect the corrected CSV. Use 0 only for a confirmed zero.')
+ fail_(data.length,label+' has no data rows.')
+ return data
+}
+function routes_(loans){
+ const a={"Salary":21,"Bonus":22,"Dividend":23,"Rental income":24,"Freelance":25,"Family received":26,"Other income":26,"Interest":26,"Own transfer":0,"Loan proceeds":0,"Card settlement (purchases already recorded)":0,"Rent":46,"Family paid":46,"Water / LPG":47,"Electricity":48,"Mobile & internet":49,"Insurance":50,"Groceries":51,"Dining & delivery":51,"Fuel & travel":52,"Shopping":53,"Entertainment":54,"Healthcare":56,"Health & Wellness":56,"Repairs & Maintenance":47,"Digital purchases":56,"Subscriptions":56,"Bank fees":56,"Other expenses":56}
+ assets_.forEach((x,i)=>a[x]=36+i)
+ loans.forEach(r=>a["Pay "+r[2]+" ["+r[1]+"]"]=r[3]==="Home loan"?44:/Bike|Car/.test(r[3])?45:55)
+ return a
+}
+function baseline_(now=new Date()){
+ const [y,m]=Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM').split('-').map(Number)
+ const end=new Date(Date.UTC(y,m-1,0)),fmt=f=>Utilities.formatDate(end,'GMT',f)
+ return {key:fmt('yyyy-MM'),month:fmt('MM-yyyy'),end:fmt('dd-MM-yyyy'),label:fmt('MMMM yyyy')}
+}
+function examples_(p){return [samples_[0].replace(/-01-2026/g,'-'+p.month),samples_[1].replace('01-2026',p.month),samples_[2].replace(/31-01-2026/g,p.end),samples_[3].replace(/31-01-2026/g,p.end)]}
+function checkSelectedPeople_(p,types){
+ if(!p.selectedPeople)return
+ for(const [type,question] of [['Payable','Do you owe anyone money?'],['Receivable','Does anyone owe you money?']]){
+  if(!p.selectedPeople.includes(type))fail_(!types.includes(type),'Your CSV includes '+type+' accounts. Tick “'+question+'” to include them.')
+  else fail_(types.includes(type)||(p.existingTypes||[]).includes(type),'Enter a '+type.toLowerCase()+' account or untick “'+question+'”')
+ }
+}
+function parse_(p,month,old){
+ const months=month?[month]:periodList_(p),period=months[months.length-1],first=months[0]
+ const funding={}
+ fail_(period.key===p.period,'The month changed. Reopen setup.')
+ fail_(safe_(p.name)&&["Family Leader","Family Member"].includes(p.role)&&p.banks.length>0&&p.banks.length===+p.count,"Enter profile and one combined CSV per bank account.")
+ const banks=[],seen=new Set(),checks=[],loans=[],holds=[],latest=new Map(),keys=new Set(),holdingIds=new Map()
+ for(const b of p.banks){
+  const id=b.name.trim().toLowerCase()
+  fail_(safe_(b.name)&&!seen.has(id)&&!seen.has(b.csv),"Duplicate bank name or statement. Use a unique nickname per account.")
+  seen.add(id);seen.add(b.csv)
+  let prev=null,first,last,dr=0,cr=0,prior="",repeats=0
+  const lines=rows_(b.csv,0,b.name)
+  if(date_(lines[0][0])>date_(lines[lines.length-1][0]))lines.reverse()
+  for(const [d,m,x,y,z,h] of lines){
+   const dt=date_(d),de=num_(x,true)||0,ce=num_(y,true)||0,bal=num_(z,false,true)
+   fail_(safe_(m)&&dt>=prior&&!!de!==!!ce&&(!h||Object.keys(hints_).includes(h)||pc_(h)),b.name+" "+d+" — check date order, remarks, hint or amount.")
+   fail_(dt.slice(0,7)>=months[0].key&&dt.slice(0,7)<=period.key,b.name+' • '+d+' is outside the selected period.')
+   checkPersonHint_(h,de,b.name+" "+d)
+   if(prev===null)first=bal+de-ce
+   else fail_(Math.abs(prev+ce-de-bal)<.005,b.name+" "+d+" — balance mismatch. Check order or missing rows.")
+   const key=JSON.stringify([id,d,m,de,ce,bal]);if(keys.has(key))repeats++;keys.add(key)
+   banks.push([d,b.name,m,de||"",ce||"",bal,h]);dr+=de;cr+=ce;last=prev=bal;prior=dt
+  }
+  checks.push(b.name+" • "+lines.length+" rows • opening ₹"+first.toFixed(2)+" • credits ₹"+cr.toFixed(2)+" • debits ₹"+dr.toFixed(2)+" • closing ₹"+last.toFixed(2)+" • "+repeats+" repeated rows retained")
+ }
+ if(p.loan)for(let r of rows_(p.loan,1)){
+  let [m,id,n,t,l,start]=r;date_("01-"+m);fail_(months.some(x=>m===x.month&&(!start||date_(start,true)<=date_(x.end))),'Check loan '+id+' for '+period.month+' and its start date.')
+  fail_(/^[\w-]{1,32}$/.test(id)&&safe_(n)&&safe_(l)&&types_.includes(t)&&!keys.has("L"+id+m),"Loan ID, lender, type or duplicate month — "+id+" "+m)
+  keys.add("L"+id+m)
+  for(let j=6;j<=15;j++)r[j]=num_(r[j],[6,8,12,13,15].includes(j))
+  const delta=Math.round(100*(r[7]-r[10]-r[14]))
+  fail_(delta===Math.round(100*(r[12]||0)), 'Loan CSV • '+id+' • Check Opening Principal, Principal Paid, Prepayment (M) and Closing Principal. '+(r[12]===''?'Prepayment is blank and the principal does not reconcile.':'The principal does not reconcile.'))
+  fail_(Math.abs(r[9]-r[10]-r[11])<.01,'Loan CSV • '+id+' • EMI Paid must equal Principal Paid plus Interest Paid.')
+  if(latest.has(id))fail_(latest.get(id)[3]===t&&latest.get(id)[2]===n,"Keep loan name and type consistent for "+id)
+  if(!latest.has(id)||date_("01-"+m)>date_("01-"+latest.get(id)[0]))latest.set(id,r)
+  loans.push(r)
+ }
+ const unique=[...latest.values()]
+ const missingFees=loans.filter(r=>r[13]==='').length,missingExtra=loans.filter(r=>r[12]==='').length
+ if(missingExtra)checks.push('Prepayment was blank for '+missingExtra+' loan(s). Opening principal less principal paid matches closing principal. Check that no extra payments are missing.')
+ if(missingFees)checks.push('Other Charges was blank for '+missingFees+' loan(s). Check for fees before saving. If fees were paid, add them in column N and upload again. Blank fees remain unverified.')
+ if(old)for(const r of old.loans)if(!latest.has(r[1]))latest.set(r[1],r)
+ if(!old)fail_(p.types.slice().sort().join("|")===unique.map(r=>r[3]).sort().join("|"),'Loan types differ. Selected in setup • '+p.types.join(', ')+'\nIn the loan CSV • '+unique.map(r=>r[3]).join(', ')+'\nCheck each type against the lender statement, then update the dropdowns or CSV.')
+ if(p.inv)for(let r of rows_(p.inv,2)){
+  const [d,id,cat,acc,name]=r;fail_(months.some(x=>x.end===d),'Use a selected month-end valuation for '+id)
+  fail_(/^[\w-]{1,40}$/.test(id)&&(assets_.includes(cat)||cat===cashType_)&&safe_(acc)&&safe_(name)&&!keys.has("A"+id+d)&&(!r[11]||latest.has(r[11])),"Check asset ID, linked loan, category or duplicate date — "+id)
+  const identity=JSON.stringify([cat,acc,name])
+  fail_(!holdingIds.has(id)||holdingIds.get(id)===identity,"Asset ID reused for a different holding: "+id)
+  holdingIds.set(id,identity);keys.add("A"+id+d)
+  for(const j of [6,8,9,10])r[j]=num_(r[j],j===6||j===8)
+  fail_(r[10]>=1&&r[10]<=100,"Ownership must be 1–100")
+  for(const j of [8,9])if(r[j]!=="")r[j]=Math.round(r[j]*r[10])/100
+  fundingCell_(r,funding)
+  holds.push([...r,r[8]===""?"":r[9]-r[8]])
+ }
+ if(!old)fail_(p.cats.slice().sort().join("|")===[...new Set(holds.map(r=>r[2]))].sort().join("|"),'Check the selected asset categories. Investment CSV • '+[...new Set(holds.map(r=>r[2]))].join(', '))
+ if(months.length>1){
+ validateSeries_(loans,months,true);validateSeries_(holds,months,false)
+ checks.unshift(first.label+' – '+period.label+' • '+months.length+' months')
+ for(const x of months){const n=banks.filter(r=>date_(r[0]).slice(0,7)===x.key).length;fail_(n,x.label+' has no bank transactions. Check the dates or choose a shorter range.');checks.push(x.label+' • '+n+' transactions')}
+ }
+ for(const x of months)checkCash_(holds.filter(r=>r[0]===x.end))
+ const cashRows=holds.filter(r=>r[2]===cashType_&&r[0]===period.end)
+ if(cashRows.length)checks.push('Broker accounts • '+cashRows.length+' • Uninvested cash ₹'+cashRows.reduce((v,r)=>v+r[9],0).toFixed(2))
+ else if(banks.some(brokerRow_))checks.push('Broker cash missing. Net worth will be incomplete until you import balances.')
+ const route=routes_(unique);route[broker_]=0
+ for(const r of holds)if(r[2]!==cashType_)route['Invest • '+r[4]+' ['+r[1]+']']=36+assets_.indexOf(r[2])
+ if(old)return {funding,banks,loans,unique,holds,checks,route}
+ const people=verifyPeople_(p.people,p.peopleCsv,period.end,holds,loans,route,checks)
+ checkSelectedPeople_(p,people.map(q=>q.type))
+ for(const r of banks)if(pc_(r[6])&&r[6].includes(':'))fail_(personGuess_(r,{people})[1],'Add the account for '+r[6]+' or check the spelling.')
+ return {funding,banks,loans,unique,holds,checks,route,people}
+}
+function previewFinance(p){
+ const a=parse_(p),sum=(rows,i)=>rows.reduce((v,r)=>v+r[i],0).toFixed(2)
+ const trial=records_({...a,loans:a.unique},p.name)
+ for(const period of periodList_(p)){const tx=trial.filter(r=>date_(r[0]).slice(0,7)===period.key),check=reconcileFunds_(tx,a.holds.filter(h=>h[0]===period.end),a.funding);if(check)a.checks.push(period.label+' • '+check.detail+' • preliminary')}
+ return {checks:a.checks.concat(a.people.map(q=>personKey_(q)+' • ₹'+q.close.toFixed(2))),count:a.banks.length,loans:a.unique.length,assets:a.holds.length,debt:cents_(Number(sum(a.unique,14))+a.people.filter(q=>q.type==='Payable').reduce((v,q)=>v+q.close,0)),value:cents_(Number(sum(a.holds.filter(r=>r[0]===endPeople_(p.period)),9))+a.people.filter(q=>q.type==='Receivable'&&!q.link).reduce((v,q)=>v+q.close,0))}
+}
+const broker_='Broker cash transfer'
+const expenseGroups_={46:'Rent / family',47:'Water, LPG & maintenance',48:'Electricity',49:'Mobile & internet',50:'Insurance',51:'Food & groceries',52:'Fuel & travel',53:'Shopping',54:'Social / travel',56:'Other expenses'}
+function behaviourFor_(k,d){
+ const n=d.route[k]
+ if(!(n>=44))return ''
+ if(d.extra&&d.extra[k])return d.extra[k].kind
+ if([44,45,55].includes(n)||k==='Family paid')return 'Obligation'
+ return /Shopping|Entertainment|Dining|Subscriptions|Digital purchases/.test(k)?'Lifestyle':'Essential'
+}
+function refsFor_(r){
+ const refs=cleanMemo_(r[2]).replace(/\d+\s+AT\s+\d+/g,'').match(/\d{9,22}/g)||[]
+ return [...new Set(refs.map(x=>x.replace(/^0+/,'' )).filter(x=>x.length>=9&&!/^(\d)\1+$/.test(x)))]
+}
+function refundRow_(r){return !!r[4]&&(r[6]==='REF'||/\b(?:REV|REVERSAL|REVERSED|REFUND|REFUNDED|RETURNED|REVRSL|RVSL)\b/i.test(r[2]))}
+function refundHistory_(rows){return rows.filter(r=>r[3]&&r[7]&&refsFor_(r).length).map(r=>[r[0],r[1],refsFor_(r).join(' '),r[3],'','','',r[7],r[8]])}
+function refunds_(rows,d){
+ const debits=new Map(), claims=new Map(),pairs=[]
+ for(const r of [...(d.priorDebits||[]),...rows])if(r[3])for(const ref of refsFor_(r)){
+  const id=r[1]+'|'+ref;if(!debits.has(id))debits.set(id,[]);debits.get(id).push(r)
+ }
+ for(const r of rows)if(refundRow_(r)){
+  const candidate=new Set()
+  for(const ref of refsFor_(r))for(const x of debits.get(r[1]+'|'+ref)||[]){
+   const days=(Date.parse(date_(r[0]))-Date.parse(date_(x[0])))/86400000
+   if(days>=0&&days<=45&&+x[3]>=+r[4])candidate.add(x)
+  }
+  const x=candidate.size===1?[...candidate][0]:null
+  for(const v of candidate)claims.set(v,1+(claims.get(v)||0))
+  pairs.push([r,x])
+ }
+ for(const [r,x] of pairs){
+  if(['Confirmed','Refresh needed','Cleared'].includes(r[9])||r[6]&&!['REF','BROKER'].includes(r[6]))continue
+  const k=x&&x[7],n=d.route[k],valid=k&&(k===broker_||k==='Own transfer'||n>=36&&n<=56)
+  if(valid&&claims.get(x)===1&&+x[3]===+r[4]&&(!r[6]||r[6]!=='BROKER'||k===broker_))r.splice(7,4,k,x[8]||'','Auto','Reversal • '+k+' • '+x[0])
+  else r.splice(7,4,'','','Review',valid?'Check refund • '+k:'Check original payment / refund')
+ }
+}
+function loanPick_(r,d){
+ const memo=cleanMemo_(r[2]).replace(/(DIRECT DR|NACH|ECS|EMI|LOAN)\s+[X*]+(?=\d{4}\b)/g,'$1 '),hint=r[6],all=d.loans||[],amount=all.filter(l=>Math.abs(+r[3]-l[9])<.005&&(!hint||l[3]===hints_[hint]))
+ const token=memo.match(/\b(?:DIRECT DR|LOAN|EMI|NACH|ECS)\s*[-:\/# ]*([A-Z0-9_-]{4,35})\b/)
+ const matched=all.filter(l=>{const id=cleanMemo_(l[1]),suffix=(id.match(/\d{4,}$/)||[])[0];return token&&(token[1]===id||suffix&&token[1].endsWith(suffix))})
+ const exact=matched.length===1&&amount.includes(matched[0]),loan=exact?matched[0]:amount.length===1?amount[0]:null
+ return loan?['Pay '+loan[2]+' ['+loan[1]+']',!!exact||!!hint&&!matched.length]:['Check loan reference and EMI',false]
+}
+function payerKey_(r){
+ const m=cleanMemo_(r[2]);if(!r[4]||refundRow_(r))return ''
+ const fields=m.split('*').map(x=>x.trim()).filter(Boolean)
+ const sender=/\b(?:NEFT|RTGS)\b/.test(m)&&fields.length>=4?fields[3]:(m.match(/\b(?:SALARY|PAYROLL)\s*[-:/ ]+([A-Z][A-Z .&]{3,60})/)||[])[1]
+ if(!sender)return ''
+ const name=sender.replace(/[^A-Z0-9]+/g,' ').trim()
+ return name.length>=5&&/[A-Z]{3}/.test(name)&&!/^SALARY$|^PAYROLL$/.test(name)?'IN|PAYER|'+r[1]+'|'+name:''
+}
+function brokerRow_(r){return r[6]==='BROKER'||/ZERODHA|GROWW|UPSTOX|ANGEL ?ONE|ANGEL BROKING|FYERS|DHAN SECURITIES|MOTILAL OSWAL|ICICI DIRECT|5PAISA|HDFC SECURITIES/i.test(String(r[2]).replace(/ZERO\s+DHA|ZE\s+RODHA|ZER\s+ODHA/ig,'ZERODHA'))}
+function prediction_(r,d){
+ const m=cleanMemo_(r[2]),h=r[6],tight=m.replace(/\s/g,'')
+ if(pc_(h))return personGuess_(r,d)
+ if(h==='HEALTH'||h==='REPAIR')return [hints_[h],!!r[3]]
+ if(refundRow_(r))return ['Check original payment / refund',false]
+ if(brokerRow_(r))return [broker_,true]
+ if(h==='SELF')return ['Own transfer',true]
+ const tags=Object.entries(d.extra||{}).filter(([k,v])=>v.word&&m.includes(v.word))
+ if(tags.length===1&&!r[4])return [tags[0][0],true]
+ if(tags.length>1)return ['',false]
+ if(r[3]&&(/^EMI|^CC$/.test(h)||(!h&&/\b(?:DIRECT DR|EMI|NACH|ECS)\b/.test(m))))return loanPick_(r,d)
+
+
+
+
+ if(h==='INV:STOCK')return [broker_,false]
+ if(h&&h!=='REF'&&h!=='REIM'){
+  const k=h==='FAM'?(r[4]?'Family received':'Family paid'):hints_[h]
+  if(Object.prototype.hasOwnProperty.call(d.route,k))return [k,k==='Own transfer'||(d.route[k]<30)===!!r[4]]
+ }
+ if(r[4]&&h!=='REF')return [/SALARY|PAYROLL/.test(m)?'Salary':'',false]
+ if(/PLAYSTORE|GOOGLEPLAY/.test(tight))return ['Digital purchases',false]
+ if(/APPLESERV|APPLEME\//.test(tight))return ['Subscriptions',false]
+ if(/CHAIKIN|CHAISTALL|TEAHOUSE/.test(tight))return ['Dining & delivery',true]
+ if(/HOTEL|BAKERY|CAFE|RESTAURANT/.test(tight))return ['Dining & delivery',false]
+ if(/ATRIACO|ACTCORP/.test(tight))return ['Mobile & internet',true]
+ for(const [re,k,ok] of [[/SWIGGY|ZOMATO/,'Dining & delivery',true],[/BLINKIT|ZEPTO|DMART|GROCERY/,'Groceries',true],[/BOOKMYSHOW|PVR LIMITED|CINEM|VALVE CORPORATION/,'Entertainment',true],[/NETFLIX|SPOTIFY|ADOBE SYSTE|EPIDEMIC SOUND/,'Subscriptions',true],[/APPLE ME|APPLE.COM/,'Subscriptions',false],[/ATRIA CO|THAMIZHAGA INTERNET/,'Mobile & internet',true],[/PARKING|FASTAG|PETROL/,'Fuel & travel',true],[/FOODS|TIFFIN|BAKERY|TEA HOUSE/,'Dining & delivery',false],[/AMAZON|FLIPKART/,'Shopping',false],[/TNEB|TANGEDCO/,'Electricity',true],[/LIC OF INDIA/,'Insurance',true]])if(re.test(m)||re.test(tight))return [k,ok]
+ return ['',false]
+}
+function propose_(r,d,upgrade=false){
+ if(r[9]==='Cleared'||r[7]&&!['Auto','Learned'].includes(r[9]))return r
+ const [k,ok]=prediction_(r,d)
+ r[10]=k
+
+ if(!r[7]&&ok){r[7]=k;r[9]='Auto'}
+ if(!r[8]&&r[7])r[8]=behaviourFor_(r[7],d)
+ return r
+}
+function cleanMemo_(x){return String(x).normalize('NFKC').toUpperCase().replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\s+/g,' ').trim()}
+function pairTransfers_(rows,d){
+ const byAmount=new Map(),profile=cleanMemo_(d.name||'').replace(/[^A-Z]/g,'')
+ const amount=r=>Math.round(Number(r[3]||r[4])*100)
+ const day=r=>Date.parse(date_(r[0]))/86400000
+ for(const r of rows){
+  if(refundRow_(r)||r[9]==='Cleared'||/^Pay /.test(r[10]||'')||(r[7]&&r[7]!=='Own transfer')||brokerRow_(r)||r[6]&&r[6]!=='SELF')continue
+  let v=amount(r);if(!byAmount.has(v))byAmount.set(v,[]);byAmount.get(v).push(r)
+ }
+ for(const group of byAmount.values()){
+  const possible=r=>group.filter(t=>t[1]!==r[1]&&!!t[4]!==!!r[4]&&Math.abs(day(t)-day(r))<=1)
+  const sameRef=(r,t)=>{const channel=x=>(cleanMemo_(x[2]).match(/\b(UPI|NEFT|RTGS|IMPS)\b/)||[])[1];return channel(r)&&channel(r)===channel(t)&&refsFor_(r).some(id=>refsFor_(t).includes(id))}
+  const peers=r=>{const all=possible(r),specific=all.filter(t=>sameRef(r,t));return specific.length?specific:all}
+  for(const r of group){
+   if(r[7]||r[9]==='Cleared')continue
+   const a=peers(r),m=cleanMemo_(r[2]),party=(merchant_(r).split('|')[1]||'').replace(/[^A-Z]/g,'')
+   const self=/\bSELF(?: TRANSFER)?\b|OWN ACCOUNT/.test(m)||profile.length>=5&&party.length>=5&&(party.startsWith(profile)||profile.startsWith(party))
+   if(a.length===1&&peers(a[0]).length===1&&peers(a[0])[0]===r){
+
+    const strong=sameRef(r,a[0])
+    r[10]='Own transfer'
+    if(strong&&r[9]!=='Cleared'){r[7]='Own transfer';r[8]='';r[9]='Auto'}
+   }else if(self&&!r[10])r[10]='Own transfer'
+  }
+ }
+}
+function guidance_(rows){
+ for(const r of rows)if(!r[7]&&!r[10])r[10]=r[4]?'Check sender / purpose':'Check payee / purpose'
+ return rows
+}
+function bankBanner_(s,need){
+ s.getRange('A2').setValue('H • Receivable = lent / recovered, Payable = borrowed / repaid. Use I for expenses. Choose learning in K3, then tick K2. Only matched rows count.'+(need?' Import broker balances.':''))
+ s.getRange('A3').setFormula('=COUNTIF(H5:H,"<>")&" matched   •   "&COUNTIFS(A5:A,"<>",H5:H,"")&" pending   |   Unmatched debits ₹"&TEXT(SUMIF(H5:H,"",D5:D),"#,##0.00")&"   •   Credits ₹"&TEXT(SUMIF(H5:H,"",E5:E),"#,##0.00")&IF(COUNTIF(J5:J,"Refresh needed")+COUNTIF(J5:J,"Cleared"),"   •   Refresh required","")')
+ s.getRange('K4').setValue('Suggestion / next step')
+}
+function records_(a,name){const rows=a.banks.map(r=>propose_([...r,'','','Review',''],a));pairTransfers_(rows,{name});refunds_(rows,a);return guidance_(rows)}
+
+function brokerNet_(rows){return Math.round(rows.reduce((v,r)=>r[7]===broker_?v+(r[3]-r[4]):v,0)*100)/100}
+const cashType_='Uninvested Money/Broker Balance'
+function cashKey_(x){return String(x).trim().replace(/\s+/g,' ').toUpperCase()}
+function checkCash_(holds){
+ const set=new Set()
+ for(const r of holds.filter(r=>r[2]===cashType_)){
+  const k=cashKey_(r[3]);fail_(!set.has(k),'Use one closing balance per broker account. Check '+r[3]);set.add(k)
+  fail_(r[8]===''&&r[6]===''&&!r[11]&&!r[5]&&!r[7],'For broker cash, leave cost, instrument, quantity, unit and loan ID empty.')
+ }
+}
+function fundingCell_(r,book){
+ const v=r.length===13?r.pop():'',key=r[0]+'|'+r[1]
+ if(v===''){delete book[key];return}
+ fail_(r[2]===cashType_&&/^-?\d+(\.\d{1,2})?$/.test(v)&&Math.abs(+v)<1e14,'Net Broker Funding must be a signed INR amount on a broker cash row only • '+r[1])
+ book[key]=cents_(+v*r[10]/100)
+}
+function reconcileFunds_(rows,holds,book){
+ const cash=holds.filter(h=>h[2]===cashType_),tx=rows.filter(r=>r[7]===broker_),net=brokerNet_(tx)
+ if(!cash.length&&!tx.length)return null
+ const reported=cash.map(h=>(book||{})[h[0]+'|'+h[1]])
+ const known=reported.length>0&&reported.every(Number.isFinite),total=known?cents_(reported.reduce((s,v)=>s+v,0)):null
+ const gap=known?cents_(net-total):null
+ const status=!cash.length?'Missing broker cash':!known?'Funding unverified':gap?'Check difference ₹'+gap:'Funding matched'
+ return {net,gap,status,detail:'Net bank funding ₹'+net+(known?' • Funds statement ₹'+total:'')+' • '+status+' • Closing cash ₹'+cents_(cash.reduce((s,h)=>s+h[9],0))}
+}
+function ledger_(rows,d,plan){
+ const holds=d.holds||[],balances=holds.filter(r=>r[2]===cashType_),seen=new Set(balances.map(r=>cashKey_(r[3])))
+ const missing=new Set(holds.filter(r=>r[2]!==cashType_&&brokerRow_(['','',r[3],'','','',''])&&!seen.has(cashKey_(r[3]))).map(r=>r[3]))
+ const funding=rows.filter(r=>r[7]===broker_),net=brokerNet_(rows),o=plan.out[d.period]
+ if(funding.length){o[42]=Math.round(((o[42]||0)+net)*100)/100;plan.accounts.push([broker_,'Transfer','Net funding',net,'','Bank',d.period])}
+ for(const k of missing)plan.accounts.push([k,'Broker','Uninvested cash','','','Awaiting CSV',d.period])
+ const check=reconcileFunds_(rows,holds,d.funding)
+ if(check){plan.accounts.push(['Broker reconciliation','Check',check.status,check.gap===null?'':check.gap,'','Bank less broker',d.period]);if(check.gap)for(const r of funding)if(!refundRow_(r))r[10]='Check net funding • difference ₹'+check.gap}
+ return missing.size>0||(!balances.length&&funding.length>0)||!!(check&&check.gap)
+}
+function mergeCash_(d,csv){
+ const [y,m]=d.period.split('-').map(Number),end=Utilities.formatDate(new Date(Date.UTC(y,m,0)),'GMT','dd-MM-yyyy')
+ const incoming=rows_(csv,2).filter(r=>r[2]===cashType_)
+ fail_(incoming.length,'Include at least one '+cashType_+' row.')
+ checkCash_(incoming)
+ for(const r of incoming){
+  fail_(r[0]===end&&/^[\w-]{1,40}$/.test(r[1])&&safe_(r[3])&&safe_(r[4]),'Check broker ID, account, holding name and date '+end)
+  r[10]=num_(r[10]);fail_(r[10]>=1&&r[10]<=100,'Check ownership percentage.')
+  r[9]=Math.round(num_(r[9])*r[10])/100;d.funding=d.funding||{};fundingCell_(r,d.funding);r.push('')
+  const prev=d.holds.find(x=>x[1]===r[1])
+  fail_(!prev||(prev[2]===cashType_&&cashKey_(prev[3])===cashKey_(r[3])),'Asset ID already used. Use the existing cash ID for corrections.')
+  if(prev)d.holds[d.holds.indexOf(prev)]=r;else d.holds.push(r)
+ }
+ checkCash_(d.holds)
+}
+function importBrokerBalances(csv){fail_(typeof csv==='string'&&csv.length>0,'Select the investment CSV.');updateReports_({csv})}
+function merchant_(r){
+ const raw=cleanMemo_(r[2])
+ if(refundRow_(r)||r[10]==='Own transfer')return ''
+ const key=payerKey_(r);if(key)return key
+ if(/APPLESERV|APPLE\s*ME\//.test(raw))return (r[4]?'IN|':'OUT|')+'APPLE SERVICES'
+ if(/PLAYSTORE|GOOGLE PLAY/.test(raw))return (r[4]?'IN|':'OUT|')+'GOOGLE PLAY'
+ if(brokerRow_(r)||/^(EMI|SELF|CC|INV:)/.test(r[6])||/DIRECT DR|NACH|NEFT|IMPS|RTGS/.test(raw))return ''
+ const match=raw.match(/UPI\/(?:DR|CR)\/[^/]+\/([^/]+)/)||raw.match(/^UPI-(?:AUTOPAY-)?([^-]+)/)
+ let m=(match?match[1]:raw.replace(/^POS ATM PURCH OTHPG\s*/,'').replace(/\d{5,}/g,' ')).replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/ (?:PVT |PRIVATE )?(?:LTD|LIMITED)$/,'')
+ if(m.length<4||m.length>85||/^(UPI|PAYMENT|TRANSFER|GOOGLE P|PAYTM|PHONEPE|CASH|ATM|CARD|DEBIT|CREDIT)$/.test(m))return ''
+ return (r[4]?'IN|':'OUT|')+m
+}
+const matchModes_=["Auto after 2","Suggest only","Off"]
+function mode_(v){return matchModes_.includes(v)?v:matchModes_[0]}
+function matchLearning(){const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements');s.activate();s.getRange('K3').activate();b.toast('Choose a learning mode in K3, then tick K2 to refresh.','Match learning',7)}
+function matchControl_(s,mode){
+ s.getRange('K3').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(matchModes_,true).setAllowInvalid(false).build()).setValue(mode_(mode)).setNote('Match learning • Pick a mode, then tick K2. Manual account and behaviour matches teach the tracker. Off pauses learning and keeps existing matches.')
+}
+function canLearn_(k,d){const n=d.route[k];if(n===0&&(d.people||[]).some(q=>personKey_(q)===k))return true;return Number.isInteger(n)&&((n>=21&&n<=26)||(n>=46&&n<=56&&n!==55))}
+function learn_(rows,d){
+ const mode=mode_(d.learning),current={},rules={}
+ for(const r of rows)if(/^Try • |^Check conflicting matches/.test(r[10]||''))r[10]=r[7]||prediction_(r,d)[0]||''
+ if(mode==='Off')return
+ function merge(set,key,pair){
+  if(!(key in set)){set[key]=pair?pair.slice():null;return}
+  const old=set[key];if(!old||!pair||old[0]!==pair[0]||old[1]!==pair[1])set[key]=null
+  else old[2]=(old[2]||1)+(pair[2]||1)
+ }
+ for(const r of rows){
+  if(!r[7]||!['Confirmed','Refresh needed'].includes(r[9]))continue
+  const key=merchant_(r);if(!key)continue
+  const pair=canLearn_(r[7],d)?[r[7],d.route[r[7]]>=44?(r[8]||behaviourFor_(r[7],d)):'',1]:null
+  merge(current,key,pair)
+ }
+ d.memory=d.memory||{};d.memory[d.period]=current
+ for(const month of Object.values(d.memory))for(const [key,pair] of Object.entries(month))merge(rules,key,pair)
+ for(const r of rows){
+  if(refundRow_(r)||/^Pay /.test(r[10]||'')||r[9]==='Cleared'||(r[7]&&!['Auto','Learned'].includes(r[9]))||r[6]||r[10]==='Own transfer'||(r[7]&&!canLearn_(r[7],d)))continue
+  const key=merchant_(r);if(!key)continue
+  if(!(key in rules)){if(r[9]==='Learned')r.splice(7,4,'','','Review','');continue}
+  const pair=rules[key]
+  if(!pair||!canLearn_(pair[0],d)){
+   if(r[9]==='Learned'||r[9]==='Auto'||!r[7])r.splice(7,4,'','','Review','Check conflicting matches')
+   continue
+  }
+  const [account,kind,count]=pair
+  if(mode==='Auto after 2'&&count>=2){r.splice(7,4,account,kind,'Learned',account);continue}
+  if(r[7]===account&&r[8]===kind&&(r[9]==='Auto'||(mode==='Suggest only'&&count>=2)))continue
+  if(r[7])r.splice(7,3,'','','Review')
+  r[10]='Try • '+account+(kind?' • '+kind:'')
+ }
+}
+
+function choices_(s,d){s.getRange(5,8,s.getLastRow()-4,1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(d.route),true).setAllowInvalid(false).build())}
+function expenseType(){option_(false)}
+function brokerCash(){
+ const d=vault_(SpreadsheetApp.getActive());if(!d)return SpreadsheetApp.getUi().alert('Include broker cash in the investment CSV during first-time setup.')
+ const [y,m]=d.period.split('-').map(Number),end=Utilities.formatDate(new Date(Date.UTC(y,m,0)),'GMT','dd-MM-yyyy')
+ const sample=samples_[2].split('\n')[0]+'\n'+end+',CASH01,'+cashType_+',Groww,Broker cash,,,,,3000,100,,5000'
+ const prompt='Create a downloadable UTF-8 CSV for '+end+' using the attached sample headers. Include only broker balances, one per account. Omit example data. Use plain INR numbers, date DD-MM-YYYY. For each broker account, ask for the month-end funds ledger if the statement does not show uninvested cash. Add one Uninvested Money/Broker Balance row per account, including confirmed zeros. Use the same unique Account Name as the holdings and a stable separate Asset ID. Set Holding Name to Broker cash. Put closing cash in Current Value and supply Ownership Percentage. Leave instrument, quantity, unit, cost and loan ID blank. In Net Broker Funding, enter each month’s INR deposits from banks minus withdrawals back to banks from the Funds Statement on the broker cash row only. Net out reversals. Exclude trades, charges, dividends and opening balances. Use a negative number for a net withdrawal. Leave blank if unavailable or for non-cash holdings. Never use closing cash as net funding. Exclude collateral, margin limits, stock values and bank balances. Never infer cash from bank transfers. Ask if the balance is missing or negative. Ask about any missing information before generating the file.'
+ SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput("<!doctype html><style>body{font:14px Arial;color:#183455;line-height:1.45}h3,button{background:#1c4587;color:white;padding:10px;border:0}button,a{font-weight:bold;cursor:pointer}textarea{width:97%;height:80px;background:#faf7ef}#msg{color:#923922}</style><h3 id=\"date\"></h3>Use the investment CSV. Only broker cash rows are imported. Existing holdings stay unchanged. Reuse the same cash ID for corrections.<p><a id=\"sample\" download=\"Broker-balances.csv\">Download sample CSV</a>　<button id=\"copy\">Copy ChatGPT prompt</button></p><textarea readonly id=\"promptText\"></textarea><p><input type=\"file\" accept=\".csv\" id=\"file\"></p><button id=\"save\">Import balances</button><p id=\"msg\"></p><script>const c=CONFIG,e=id=>document.getElementById(id);e('date').textContent='Broker cash on '+c.end;e('sample').href=URL.createObjectURL(new Blob([c.sample],{type:'text/csv'}));e('promptText').value=c.prompt;e('copy').onclick=()=>{e('promptText').select();e('copy').textContent=document.execCommand('copy')?'Copied':'Press Ctrl/Cmd + C'};e('save').onclick=async()=>{const f=e('file').files[0];if(!f||f.size>4000000)return e('msg').textContent='Choose a CSV under 4 MB.';e('save').disabled=true;google.script.run.withSuccessHandler(()=>google.script.host.close()).withFailureHandler(x=>{e('msg').textContent=x.message;e('save').disabled=false}).importBrokerBalances(await f.text())}</script>".replace('CONFIG',JSON.stringify({end,sample,prompt}))).setWidth(510).setHeight(410),'Import broker balances')
+}
+
+function option_(broker){
+ const b=SpreadsheetApp.getActive(),d=vault_(b)
+ if(!d)return SpreadsheetApp.getUi().alert('Complete first-time setup first.')
+ const net=brokerNet_(activeBank_(b.getSheetByName('Bank Statements'),d).rows)
+ const cfg={broker,net,period:d.period,old:d.ledger||null,groups:expenseGroups_,kinds:behaviour_}
+ SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput("<!doctype html><style>body{font:14px Arial;color:#17283b;margin:12px}p{line-height:1.5}label{display:block;margin:8px 0}input,select{box-sizing:border-box;background:#faf7ef;border:1px solid #b7b7b7;width:100%;padding:7px;margin-top:3px}button,h3{background:#1c4587;color:white;padding:10px;border:none}button{cursor:pointer;font-weight:bold}#fields{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}#msg{color:#952b20}#sum{font-weight:bold}</style><h3 id=\"title\"></h3><p id=\"help\"></p><form><div id=\"fields\"></div><p id=\"sum\"></p><p id=\"msg\"></p><button>Save and refresh</button></form><script>\nconst c=CONFIG,f=document.querySelector('form'),el=x=>document.getElementById(x),b=c.broker\nel('title').textContent=b?c.period+'  •  Net funding ₹'+c.net.toLocaleString('en-IN'):'New expense account'\nel('help').textContent=b?'Combine all broker ledgers in rupees. Enter purchases less sales, using negative amounts for net sales. Exclude fees from trades. Enter only broker cash and activity not already recorded elsewhere.':'Choose where this expense appears in the annual report. A unique keyword matches unassigned debits containing that text.'\nconst fields=b?{open:'Opening cash',close:'Closing cash',stocks:'Stocks & equity ETFs',funds:'Mutual funds',gold:'Gold / silver',other:'Other investments',fees:'Fees & taxes',income:'Income credited at broker'}:{name:'Expense name',group:'Annual report group',kind:'Default behaviour',word:'Merchant keyword (optional)'}\nfor(let [id,label] of Object.entries(fields)){\n let l=document.createElement('label');l.textContent=label;el('fields').append(l)\n let vals=id==='kind'?c.kinds:id==='group'?c.groups:null,a=document.createElement(vals?'select':'input');l.append(a);a.name=id;a.required=id!=='word'\n if(vals){for(let [k,v] of Object.entries(vals))a.add(new Option(v,id==='kind'?v:k));if(id==='group')a.value='56'}\n else if(b){a.type='number';a.step='0.01';a.value=c.old?.[id]??(['open','close'].includes(id)?'':0)}else a.maxLength=50\n}\nconst values=()=>Object.fromEntries(new FormData(f));f.oninput=()=>{if(b){let x=values();el('sum').textContent='Expected closing cash ₹'+(+x.open+c.net+(+x.income)-x.stocks-x.funds-x.gold-x.other-x.fees).toFixed(2)}};f.oninput()\nf.onsubmit=e=>{e.preventDefault();let btn=f.querySelector('button');btn.disabled=true;google.script.run.withFailureHandler(e=>{el('msg').textContent=e.message;btn.disabled=false}).withSuccessHandler(()=>google.script.host.close()).saveFinanceOption(b,values(),c.net)}\n</script>".replace('CONFIG',JSON.stringify(cfg))).setWidth(500).setHeight(broker?510:340),broker?'Broker reconciliation':'Add expense type')
+}
+function changeOption_(d,broker,x,net){
+ fail_(!broker,"Use Import broker balances.")
+ if(broker){
+  const z={net};for(const k of ['open','close','stocks','funds','gold','other','fees','income'])z[k]=num_(String(x[k]),false,!['fees','income','open','close'].includes(k))
+  fail_(Math.abs(z.open+net+z.income-z.stocks-z.funds-z.gold-z.other-z.fees-z.close)<.005,'Closing cash does not reconcile. Check the ledger and matched bank transfers.')
+  d.ledger=z
+ }else{
+  const k=x.name.trim(),word=x.word.trim().toUpperCase()
+  fail_(safe_(k)&&k.length<=50&&!(k in Object.prototype)&&!/^Pay |^Invest •|^Broker cash|^Receivable •|^Payable •/i.test(k)&&!Object.keys(d.route).some(v=>v.toLowerCase()===k.toLowerCase()),'Choose a unique expense name.')
+  fail_(expenseGroups_[+x.group]&&behaviour_.includes(x.kind)&&(!word||word.length>=3&&word.length<=50),'Choose a group and behaviour. Use at least three letters for a keyword.')
+  d.extra=d.extra||{};d.extra[k]={word,kind:x.kind};d.route[k]=+x.group
+ }
+}
+function saveFinanceOption(broker,x,net){updateReports_({broker,x,net})}
+function autoMatch(){updateReports_({auto:true})}
+
+function project_(bank,loans,hold,route){
+ const periods=new Map(),accounts=new Map(),pay=new Map(),loanByMonth=new Map()
+ const bucket=m=>{if(!periods.has(m))periods.set(m,{cash:{},bank:new Map(),loan:new Map(),asset:new Map()});return periods.get(m)}
+ const add=(o,k,v)=>o[k]=Math.round(((o[k]||0)+v)*100)/100
+ const sorted=rows=>rows.slice().sort((a,b)=>date_(a[0]).localeCompare(date_(b[0])))
+ for(const r of sorted(bank)){
+  const m=date_(r[0]).slice(0,7),p=bucket(m)
+  p.bank.set(r[1],r[5]);accounts.set("B"+r[1],[r[1],"Bank","Saving accounts",r[5],"","Statement",r[0]])
+  if(!['Confirmed','Auto','Learned'].includes(r[9]))continue
+  const k=route[r[7]],net=r[3]-r[4]
+  if(k)add(p.cash,k,k<30?-net:net)
+  if(/^Pay /.test(r[7])){
+   const id=r[7].split("[").pop().slice(0,-1)
+   pay.set(m+id,(pay.get(m+id)||0)+net)
+  }
+ }
+ for(const r of loans){
+  const m=date_("01-"+r[0]).slice(0,7)
+  bucket(m).loan.set(r[1],r);loanByMonth.set(m+r[1],r)
+ }
+ for(const r of sorted(hold))bucket(date_(r[0]).slice(0,7)).asset.set(r[1],r)
+ const banks=new Map(),ls=new Map(),assets=new Map(),out={},audit=[]
+ for(const m of [...periods.keys()].sort()){
+  const p=periods.get(m),o=out[m]=p.cash
+  for(const [id,v] of p.bank)banks.set(id,v)
+  if(p.bank.size)[...banks.values()].forEach((v,j)=>add(o,70+Math.min(j,6),v))
+  for(const [id,r] of p.loan){
+   const paid=pay.get(m+id)||0
+   audit.push([...r,Math.abs(paid-r[9]-(r[12]||0)-(r[13]||0))<.01?(r[13]===""?"EMI matched • Check fees":"Matched"):"Review • ₹"+paid.toFixed(2)])
+   ls.set(id,{r,bal:r[14],last:m,source:"Statement"})
+  }
+  let changed=!!p.loan.size
+  for(const [id,l] of ls){
+   const r=l.r,amt=pay.get(m+id)||0
+   if(amt>0&&!p.loan.has(id)&&l.bal>0){
+    if(r[8]!==""&&r[3]!=="Credit card"&&new Date(l.last+"-01").setUTCMonth(+l.last.slice(-2))===Date.parse(m+"-01")){
+     const interest=Math.round(l.bal*r[8]/12)/100
+     if(amt>=interest&&amt-interest<=l.bal+.01){
+      const close=Math.max(0,Math.round((l.bal+interest-amt)*100)/100)
+      audit.push([m.slice(-2)+"-"+m.slice(0,4),...r.slice(1,7),l.bal,r[8],amt,amt-interest,interest,0,0,close,"","Estimated"])
+      l.bal=close;l.last=m;l.source="Estimated";changed=true
+     }else l.source="Check lender"
+    }else l.source="Check lender"
+   }
+    
+   accounts.set("L"+id,[r[2],"Liability",r[3],l.bal,l.bal?r[9]:0,l.source,l.last])
+   accounts.set("P"+id,["Pay "+r[2]+" ["+id+"]","Payment",r[2],"",l.bal?r[9]:0,"Linked",l.last])
+  }
+  if(changed)for(const {r,bal} of ls.values())add(o,r[3]==="Home loan"?30:/Bike|Car/.test(r[3])?31:r[3]==="Education loan"?32:33,bal)
+  for(const [id,r] of p.asset){
+   assets.set(id,r);accounts.set('A'+id,r[2]===cashType_?[r[3],'Broker',cashType_,r[9],'','Statement',r[0]]:[r[4],"Asset",r[2]+" / "+r[3],r[9],"","Statement",r[0]])
+  }
+  if(p.asset.size)for(const r of assets.values())add(o,r[2]===cashType_?86:[11,12,92,81,15,83,85][assets_.indexOf(r[2])],r[9])
+ }
+ for(const [k,n] of Object.entries(route))if(n&&!/^Pay /.test(k))accounts.set("R"+k,[k,n<30?"Income":n<43?"Investment":"Expense",n<30?"Income":n<43?"Asset contribution":"Spending","","","Standard",""])
+ return {out,audit,accounts:[...accounts.values()]}
+}
+function table_(s,rows,w){
+ const count=Math.max(0,s.getLastRow()-4)
+ if(s.getFilter())s.getFilter().remove()
+ if(count)s.getRange(5,1,count,w).clearContent()
+ if(!rows.length)return
+ if(s.getMaxRows()<rows.length+4)s.insertRowsAfter(s.getMaxRows(),rows.length+4-s.getMaxRows())
+ const rg=s.getRange(5,1,rows.length,w)
+ rg.setNumberFormat("@").setFontFamily("Arial").setFontSize(10).setBackground("#ffffff").setBorder(true,true,true,true,true,true,"#b7b7b7",SpreadsheetApp.BorderStyle.SOLID)
+ const money={Accounts:[4,5],"Bank Statements":[4,5,6],"Loan Statements":[7,8,10,11,12,13,14,15],"Investment Statements":[9,10,13]}
+ for(const col of money[s.getName()])s.getRange(5,col,rows.length,1).setNumberFormat('"₹"#,##0.00;[Red]("₹"#,##0.00);0')
+ rg.setValues(rows);s.getRange(4,1,rows.length+1,w).createFilter()
+}
+function reportRow_(code){return ({29:32,30:29,31:30,32:31})[code]||Number(code)}
+function paint_(b,plan,old){
+ const jobs=[]
+ for(const year of new Set(Object.keys(plan.out).concat(Object.keys(old)).map(k=>k.slice(0,4)))){
+  const t=b.getSheetByName(year),grid=t.getRange(1,8,99,12),values=grid.getValues(),form=grid.getFormulas()
+  fail_(t.getRange('G17').getValue()==='Receivables'&&t.getRange('G32').getValue()==='Personal Borrowings','Check personal balance rows in '+year)
+  for(const m of new Set([...Object.keys(plan.out),...Object.keys(old)])){
+   if(!m.startsWith(year))continue
+   const j=+m.slice(-2)-1,now=plan.out[m]||{},last=old[m]||{}
+   for(const key of new Set([...Object.keys(now),...Object.keys(last)])){
+    const r=reportRow_(key),cur=values[r-1][j],dest=now[key]===undefined?"":now[key]
+    fail_(!form[r-1][j]&&(cur===""||cur===last[key]||cur===dest),"Existing entry in "+year+" row "+r+" for "+m+". Resolve the manual entry first.")
+    if(cur!==dest)jobs.push([t,r,j+8,dest])
+   }
+  }
+ }
+ return ()=>{for(const [t,r,j,v] of jobs)t.getRange(r,j).setValue(v)}
+}
+function vault_(b){
+ const s=b.getSheetByName("_Setup")
+ if(!s)return null
+ fail_(s.getRange("A1").getValue()==="Finance setup 1","Sheet name conflict")
+ return JSON.parse(s.getRange(2,1,s.getLastRow()-1,1).getValues().flat().map(x=>x.slice(1)).join(""))
+}
+function save_(b,data){
+ let s=b.getSheetByName("_Setup")
+ if(!s){s=b.insertSheet("_Setup");s.hideSheet()}
+ const a=JSON.stringify(data).match(/[\s\S]{1,20000}/g).map(x=>["~"+x])
+ s.getRange(1,1,a.length+1,1).setValues([["Finance setup 1"],...a])
+ if(s.getLastRow()>a.length+1)s.getRange(a.length+2,1,s.getLastRow()-a.length-1,1).clearContent()
+}
+function lock_(f){
+ const l=LockService.getDocumentLock();l.waitLock(15000)
+ try{return f()}finally{SpreadsheetApp.flush();l.releaseLock()}
+}
+function finishFinance(p){
+ return lock_(()=>{
+ const b=SpreadsheetApp.getActive(),s=n=>b.getSheetByName(n)
+ fail_(!vault_(b),"Setup already complete. Open Bank Statements for matching.")
+ fail_(p.verified===true,'Verify the statement totals first.')
+ const a=parse_(p),bank=records_({...a,loans:a.unique},p.name),range=setupRange_(p,a,bank),plan=project_(bank,a.loans,a.holds,a.route)
+ spanPlan_(bank,range,plan)
+ peoplePlan_(bank,range,plan)
+ const needsLedger=ledger_(bank.filter(r=>date_(r[0]).slice(0,7)===p.period),range,plan)
+ const apply=paint_(b,plan,{})
+ const bs=s("Bank Statements")
+ table_(bs,bank,11);compactBank_(bs,5,bank)
+ matchControl_(bs,p.learning)
+ bankBanner_(bs,needsLedger)
+ for(const [col,options] of [[8,Object.keys(a.route)],[9,behaviour_]]){
+  bs.getRange(5,col,bank.length,1).setBackground("#faf7ef").setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(options,true).setAllowInvalid(false).build())
+ }
+ table_(s("Investment Statements"),a.holds,13)
+ table_(s("Loan Statements"),plan.audit,17);table_(s("Accounts"),plan.accounts,7)
+ apply()
+ const {name,role,family,income}=p
+ save_(b,{name,role,family,income,learning:mode_(p.learning),...range,count:bank.length,out:plan.out})
+ const pending=bank.filter(r=>!r[7]).length
+ s("Accounts").getRange('A2').setValue('Review your accounts here. Match transactions in Bank Statements and refresh reports from the Finance menu.')
+  s("Accounts").getRange('A3').setValue("View only   •   "+p.role+"   •   "+pending+" bank rows pending. Reports are provisional until reviewed.")
+ bs.activate();bs.getRange('H5').activate()
+ return 'Saved '+bank.length+' transactions. Review automatic matches in H and I. Choose missing accounts, then tick K2.'+(needsLedger?' Use Extensions → Soldier’s Vault → Import broker balances.':'')
+ })
+}
+
+function setupCalendar_(){
+ const limit=baseline_().key,months=[]
+ for(let i=0;i<60;i++){
+  const y=2026+Math.floor(i/12),n=String(i%12+1).padStart(2,'0'),key=y+'-'+n
+  if(key>limit)break
+  const month=n+'-'+y,end=String(new Date(Date.UTC(y,+n,0)).getUTCDate())+'-'+month
+  months.push({key,month,end,label:'January February March April May June July August September October November December'.split(' ')[i%12]+' '+y})
+ }
+ fail_(months.length,'No completed month in 2026–2030 yet.');return months
+}
+function periodList_(p){
+ const list=setupCalendar_(),a=list.findIndex(m=>m.key===(p.from||p.period)),b=list.findIndex(m=>m.key===p.period)
+ fail_(a>=0&&b>=a,'Select completed months from January 2026 in chronological order.');return list.slice(a,b+1)
+}
+function validateSeries_(rows,months,loan){
+ const seen=new Map()
+ for(const r of rows){if(!seen.has(r[1]))seen.set(r[1],new Map());seen.get(r[1]).set(r[0],r)}
+ for(const [id,map] of seen){let prev=null;for(const m of months){
+  const row=map.get(loan?m.month:m.end)
+  if(!row){fail_(!prev,'Missing '+id+' for '+m.label+'. Enter zero for a closed account.');continue}
+  if(loan&&prev)fail_(Math.abs(prev[14]-row[7])<0.005,'Check opening principal of '+id+' for '+m.label+' against the previous closing balance.')
+  prev=row
+ }}
+}
+function setupRange_(p,a,bank){
+ const months=periodList_(p),last=months[months.length-1],history={},ends=new Map()
+ for(const m of months){
+  for(const r of bank)if(date_(r[0]).slice(0,7)===m.key)ends.set(r[1],r[5])
+  const o=history[m.key]={};[...ends.values()].forEach((x,i)=>{const j=Math.min(76,70+i);o[j]=cents_((o[j]||0)+x)})
+ }
+ return {funding:a.funding,period:last.key,from:months[0].key,history,balances:[...ends],closing:history[last.key],route:a.route,people:a.people,loans:a.loans.filter(r=>r[0]===last.month),holds:a.holds.filter(r=>r[0]===last.end),earlierLoans:a.loans.filter(r=>r[0]!==last.month),earlierHolds:a.holds.filter(r=>r[0]!==last.end)}
+}
+function spanPlan_(rows,d,plan){
+ if(!d.history)return
+ const keys=Object.keys(d.history).sort(),balances=(d.people||[]).map(q=>q.close)
+ for(const key of keys.reverse()){
+  const monthRows=rows.filter(r=>date_(r[0]).slice(0,7)===key),o=plan.out[key]||(plan.out[key]={})
+  for(let i=70;i<=76;i++)delete o[i];Object.assign(o,d.history[key])
+  if(key!==d.period){
+   const funding=brokerNet_(monthRows);if(funding)o[42]=cents_((o[42]||0)+funding)
+
+  }
+  for(const [i,q] of (d.people||[]).entries()){
+   const delta=monthRows.reduce((v,r)=>v+(r[7]===personKey_(q)?r[3]-r[4]:0),0)
+   balances[i]=cents_(balances[i]+(q.type==='Receivable'?-delta:delta)+(key===d.period?q.loss:0))
+   if(balances[i]<0&&keys.length>1&&rows.every(r=>r[7]))throw Error('Check matches and closing balance for '+q.name+' in '+key)
+  }
+ }
+}
+function dialog_(only){
+ const calendar=setupCalendar_(),period=calendar[calendar.length-1]
+ const html=HtmlService.createHtmlOutput(page_().replace("/*CONFIG*/",JSON.stringify({only,period,calendar,sets:calendar.map(examples_),learning:mode_(SpreadsheetApp.getActive().getSheetByName('Bank Statements').getRange('K3').getValue()),samples:examples_(period),types:types_,assets:[...assets_,cashType_],hints:hints_,names:names_}))).setWidth(870).setHeight(640)
+ SpreadsheetApp.getUi().showModalDialog(html,only?"Statement templates":"First-time setup")
+}
+function onEdit(e){
+ const g=e.range,s=g.getSheet()
+ if(s.getName()!=='Bank Statements')return
+ if(g.getA1Notation()==='K3'){e.source.toast('Tick K2 to apply the learning mode and refresh reports.','Match learning',6);return}
+ if(g.getA1Notation()==='K2'&&e.value==='TRUE'){
+  try{refreshReports()}catch(err){e.source.toast(err.message,'Refresh failed',12)}finally{g.uncheck()}
+ }else if(g.getLastRow()>=5&&g.getColumn()<=9&&g.getLastColumn()>=8){
+  const first=Math.max(g.getRow(),5),n=Math.min(g.getLastRow(),s.getLastRow())-first+1
+  if(n>0){const d=vault_(e.source);if(!d)return
+   if(d.monthly&&s.getRange(first,1,n,1).getValues().some(r=>date_(r[0]).slice(0,7)!==d.period)){
+    if(g.getNumRows()===1&&g.getNumColumns()===1)g.setValue(e.oldValue||'')
+    e.source.toast('Prior months are closed. Undo any bulk changes to older rows.','Bank Statements',10);return
+   }
+   const a=s.getRange(first,8,n,4).getValues()
+   s.getRange(first,9,n,2).setValues(a.map(([k,v,status,tip])=>[g.getLastColumn()>=9?v:(tip&&tip.startsWith('Try • '+k+' • ')&&behaviour_.includes(tip.split(' • ').pop())?tip.split(' • ').pop():behaviourFor_(k,d)),k?'Refresh needed':'Cleared']))
+  }
+ }
+}
+function matched_(rows,d){
+ const choices=new Set(Object.keys(d.route))
+ rows.forEach((r,i)=>{
+  if(/^(Money lent|Money recovered|Money borrowed|Principal repaid) • /.test(r[10]||''))r[10]=r[7]||'Review transfer'
+  const k=r[7],v=d.route[k]
+  fail_((date_(r[0]).slice(0,7)===d.period||(d.history&&d.history[date_(r[0]).slice(0,7)]))&&(!k||choices.has(k))&&(!r[8]||behaviour_.includes(r[8])),'Check Bank Statements row '+(i+5))
+  r[9]=k?(['Auto','Learned'].includes(r[9])?r[9]:'Confirmed'):'Review'
+  if(!(v>=44))r[8]=''
+  else if(!r[8])r[8]=behaviourFor_(k,d)
+ })
+ const plan=project_(rows,[...(d.earlierLoans||[]),...d.loans],[...(d.earlierHolds||[]),...d.holds],d.route)
+ spanPlan_(rows,d,plan)
+ // Preserve statement closing balances even if the sheet was sorted by amount.
+ for(let j=70;j<=76;j++){
+  delete plan.out[d.period][j]
+  if(d.closing[j]!==undefined)plan.out[d.period][j]=d.closing[j]
+ }
+ return plan
+}
+function refreshReports(){updateReports_({})}
+function updateReports_(opt){
+ const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements')
+ lock_(()=>{
+  const d=vault_(b)
+  if(!d){b.toast('Run Extensions → Soldier’s Vault → First-time setup first.','No statements yet',6);return}
+  const active=activeBank_(s,d),rows=active.rows
+  if(opt.people){const priorPeople=new Map((d.people||[]).map(q=>[personKey_(q),q.close]));registerPeople_(d,opt.people,rows);if(d.openPeople)for(const q of d.people)if(priorPeople.get(personKey_(q))!==q.close||q.link)delete d.openPeople[personKey_(q)];for(const r of rows)if(!r[7]&&pc_(r[6])&&r[9]!=='Cleared')propose_(r,d)}
+  if(opt.install)fail_(!d.ledger,'A prior broker ledger exists. Check it before conversion.')
+  d.route[broker_]=0
+  if(!Object.keys(d.route).some(k=>k.toLowerCase()==='digital purchases'))d.route['Digital purchases']=56
+  if(opt.x){fail_(!opt.broker||brokerNet_(rows)===opt.net,'Funding changed. Open the broker dialogue again.');changeOption_(d,opt.broker,opt.x,opt.net)}
+  if(opt.auto||opt.upgrade||opt.x&&!opt.broker)rows.forEach(r=>{if(!opt.x||(!r[7]&&opt.x.word.trim()&&cleanMemo_(r[2]).includes(cleanMemo_(opt.x.word))))propose_(r,d,opt.upgrade)})
+  if(opt.csv)mergeCash_(d,opt.csv)
+  pairTransfers_(rows,d)
+  d.learning=mode_(s.getRange('K3').getValue())
+  learn_(rows,d);refunds_(rows,d)
+  guidance_(rows)
+  estimateLoans_(d,rows);rollPeople_(d,rows)
+  const plan=matched_(rows,d),need=ledger_(rows.filter(r=>date_(r[0]).slice(0,7)===d.period),d,plan)
+  for(const line of plan.accounts)if(line[1]==='Expense'&&d.extra&&d.extra[line[0]]){line[2]=expenseGroups_[d.route[line[0]]];line[5]='Custom'}
+  peoplePlan_(rows,d,plan);tagMonthly_(d,plan);const apply=paint_(b,plan,d.out)
+  if(opt.people||opt.install||opt.upgrade||opt.x&&!opt.broker)choices_(s,d)
+  const pending=rows.filter(r=>!r[7]).length,info=(rows.length-pending)+' matched • '+pending+' pending'+(need?' • Broker balance pending':pending?' • Provisional totals':'')
+  apply();active.write()
+
+  if(d.earlierLoans&&d.earlierLoans.length)table_(b.getSheetByName('Loan Statements'),plan.audit,17);else statementRows_(b.getSheetByName('Loan Statements'),plan.audit,17,d.period,false);table_(b.getSheetByName('Accounts'),plan.accounts,7)
+  if(opt.csv)statementRows_(b.getSheetByName('Investment Statements'),d.holds,13,d.period,false)
+  d.out=plan.out;save_(b,d)
+  b.getSheetByName('Accounts').getRange('A2').setValue('Review your accounts here. Match transactions in Bank Statements and refresh reports from the Finance menu.')
+  b.getSheetByName('Accounts').getRange('A3').setValue('View only   •   '+d.role+'   •   '+d.period+'   •   '+info)
+  currentBanner_(s,d,need)
+  b.toast(info,'Reports refreshed',8)
+ })
+}
+
+function nextMonth_(key){
+ const [y,m]=key.split('-').map(Number),dt=new Date(Date.UTC(y,m+1,0)),fmt=s=>Utilities.formatDate(dt,'GMT',s)
+ return {key:fmt('yyyy-MM'),month:fmt('MM-yyyy'),end:fmt('dd-MM-yyyy'),label:fmt('MMMM yyyy')}
+}
+function bankEnds_(rows){const out=new Map();for(const r of rows)out.set(r[1],r[5]);return [...out]}
+function activeBank_(s,d){
+ const n=s.getLastRow()-4;fail_(n===d.count+(d.previousRows||0),'Row count changed. Restore the bank statement rows.')
+ const all=s.getRange(5,1,n,11).getValues(),index=[],rows=[]
+ all.forEach((r,i)=>{if((d.history&&d.history[date_(r[0]).slice(0,7)])||date_(r[0]).slice(0,7)===d.period){index.push(i+5);rows.push(r)}})
+ fail_(rows.length===d.count,'Check transaction dates for '+d.period)
+ return {rows,index,write:()=>{for(let a=0,j;a<index.length;a=j){j=a+1;while(j<index.length&&index[j]===index[j-1]+1)j++;s.getRange(index[a],8,j-a,4).setValues(rows.slice(a,j).map(r=>r.slice(7,11)))}}}
+}
+function monthReady_(b,p){
+ const d=vault_(b);fail_(d,'Complete Extensions → Soldier’s Vault → First-time setup first. Then use Monthly update for the next completed month.')
+ const per=nextMonth_(d.period);fail_(per.key<='2030-12','All months through December 2030 are complete.')
+ fail_(!p||p.period===per.key,'Already updated or out of order. Reopen Monthly update.')
+ fail_(per.key<=baseline_().key,per.label+' is next. Upload the full month after '+per.end+'.')
+ const s=b.getSheetByName('Bank Statements'),rows=activeBank_(s,d).rows
+ fail_(!rows.some(r=>!r[7]||['Refresh needed','Cleared'].includes(r[9])),'Finish matching '+d.period+' in Bank Statements and tick K2 before closing it.')
+ d.balances=d.balances||bankEnds_(rows);d.learning=mode_(s.getRange('K3').getValue());learn_(rows,d);d.nextDebits=refundHistory_(rows.filter(r=>date_(r[0]).slice(0,7)===d.period))
+ return {d,per}
+}
+function monthlyUpdate(){
+ const b=SpreadsheetApp.getActive(),ui=SpreadsheetApp.getUi();let ctx,notice=''
+ try{ctx=monthReady_(b)}catch(e){const prev=vault_(b),per=nextMonth_(prev?prev.period:baseline_().key);if(per.key>'2030-12'){ui.alert(e.message);return}notice=e.message;ctx={per,d:prev||{holds:[],loans:[],balances:[['Example bank',0]]}}}
+ const {d,per}=ctx,cfg={notice,period:per,samples:examples_(per),types:types_,assets:d.holds.map(r=>r[1]+' · '+r[4]+' ₹'+r[9]),loans:d.loans.filter(r=>r[14]).map(r=>r[1]+' · '+r[2]+' ₹'+r[14]),people:(d.people||[]).map(q=>({name:q.name,type:q.type,link:q.link,close:q.close})),banks:(d.balances||[]).map(x=>x[0]),hints:hints_,names:names_,cats:[...assets_,cashType_]}
+ const page="<!DOCTYPE html><meta charset=\"utf-8\"><style>\nbody{font:14px Arial;color:#17283b;margin:12px}h3{background:#1c4587;color:white;font-size:15px;padding:10px}label{display:inline-block;margin:5px}input,select,textarea{font:14px Arial;padding:7px;border:1px solid #999;background:#faf7ef;max-width:100%;box-sizing:border-box}input[type=number]{width:85px}button,a{display:inline-block;border:0;padding:9px;margin:4px;background:#cde2ff;color:#13315e;font:bold 13px Arial;cursor:pointer;text-decoration:none}button.main{background:#1c4587;color:white}p,li{line-height:1.5}summary{padding:10px;background:#ebebeb;cursor:pointer;font-weight:bold}details{margin:10px 0}textarea{width:99%;height:110px}#msg{padding:8px;background:#fff1d5;white-space:pre-wrap}#msg:empty{display:none}section{padding:6px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}small{color:#46596f}#bar{position:sticky;bottom:0;background:white;padding:7px 0}button:disabled{opacity:.5}\n</style><h3 id=\"period\"></h3><p id=\"notice\" hidden style=\"background:#fff1d5;padding:10px\"></p><div id=\"guide\"><h3>Prepare your CSV files</h3>\nDownload a sample. Attach it and your original statements to ChatGPT, then paste the matching prompt. Answer its questions and check the totals before uploading the returned CSV. Remove unnecessary identifiers first. Use each sample's exact headers.\n<div id=\"downloads\"></div></div><form id=\"wizard\"><div id=\"entry\">\n<h3>1　Bank statements</h3><p>Upload one complete CSV per account. Opening balances must agree with the last close. Check No activity only if the balance did not move.</p><div id=\"banks\"></div><button type=\"button\" id=\"more\">+ Bank account</button>\n<h3>2　Loans</h3><p id=\"loans\"></p><p>Upload new loans, rate changes and exact lender balances. For omitted existing loans matched payments and the previous rate give an estimate. SBI home and vehicle estimates use payment dates and a 365-day basis. Upload the lender statement for exact figures. Cards and uncertain balances need a statement.</p><input id=\"loan\" type=\"file\" accept=\".csv\">\n<h3>3　Investments and assets</h3><p>For each broker, download the <b>Funds Statement</b> for the full period and the <b>Holdings Statement</b> as of each month-end. Attach them with the sample CSV in ChatGPT and paste the investment prompt.</p><p>When asked, describe any property, vehicles or physical gold and silver. If you leave a value blank, ChatGPT will look for a market estimate as of that month-end. Review the sources and amounts before uploading one combined CSV.</p><p id=\"assets\"></p><p>Use the same holding IDs. Include broker cash and zero balances for sold assets. Omitted holdings retain their last value only with your confirmation.</p><input id=\"inv\" type=\"file\" accept=\".csv\"><p><label><input type=\"checkbox\" id=\"carry\"> I confirm omitted holdings are unchanged, including any broker cash.</label></p>\n<h3>4　Money lent and borrowed</h3><div style=\"display:flex;flex-wrap:wrap;gap:12px\"><label><input type=\"checkbox\" id=\"Payable\" aria-controls=\"boxPayable\"> Do you owe anyone money?</label><label><input type=\"checkbox\" id=\"Receivable\" aria-controls=\"boxReceivable\"> Does anyone owe you money?</label></div><div id=\"moneyDetails\" hidden><p id=\"asof\" style=\"font-weight:bold\"></p><div id=\"people\"></div><p style=\"font-size:13px\">Enter the principal still owed at month end. Use ₹0 for a settled account with activity. Exclude formal loans and amounts already included in assets.</p><details><summary>Optional bulk upload • CSV</summary><p>Tick the relevant boxes above. Include each account only once across the form and file.</p><input type=\"file\" id=\"peopleFile\" accept=\".csv\"></details></div></div>\n<div id=\"check\" hidden><h3>Review before saving</h3><div id=\"stats\"></div><label><input type=\"checkbox\" id=\"verified\"> I checked these balances and estimates. My previous month is ready to close.</label></div>\n<div id=\"bar\"><div id=\"msg\" role=\"alert\"></div><button id=\"back\" hidden type=\"button\">Back</button><button class=\"main\" id=\"go\">Validate & review</button></div></form>\n<script>\nconst cfg=/*CONFIG*/,el=id=>document.getElementById(id),add=(p,tag,text)=>{let a=document.createElement(tag);a.textContent=text||\"\";p.append(a);return a}\nconst p=cfg.period\nel('period').textContent='Bank • 01-'+p.month+' to '+p.end+'　 |　 Loans & holdings • as of '+p.end\nconst formats=[\n\"One combined bank account per file. DD-MM-YYYY, oldest first. Preserve original remarks verbatim and append any separate transaction reference or UTR in the same remarks field for matching. Keep reversals and refunds as individual rows with their original reference. Use REF for refunds. Keep loan references in direct debits. Preserve all remarks and every row including transfers and repeated payments. Use one of Debit or Credit, leave the other empty. Require a running Balance. Check starting and ending balances, transaction count, total credits and debits. Ask about missing pages and significant unidentified income, transfers, EMIs and investments. Hint is optional. Use only a confident code from this legend or leave blank. Use BROKER for deposits to and withdrawals from a broker. Ask who lent or borrowed money, which transfers are repayments, and whether reimbursements were advances. Use LEND:Arjun for principal paid out, RECOVER:Arjun for its return, BORROW:Meera for a loan received, REPAY:Meera for returning principal, REIM:Company for reimbursable payments and recoveries. Use the exact account name after the colon. If unclear leave blank. Keep combined principal and interest payments unhinted and flag them separately. HEALTH covers wellness, MED covers medical costs, REPAIR covers repairs. Never infer avoidable behaviour. \"+Object.entries(cfg.hints).map(a=>a.join(\" = \")).join(\", \"),\n\"For new loans, use a unique loan ID ending in the last four loan account digits when available. Keep existing IDs. Exclude informal Payables entered in Money lent and borrowed. Include all new loans and any available lender statements, one row per loan per month MM-YYYY. Use stable alphanumeric IDs. Loan Type must be one of \"+cfg.types.join(\", \")+\". Start dates DD-MM-YYYY. Ask about purpose, disbursement, interest terms, principal, EMI, prepayments and charges. Start date, original principal, annual rate in percent and tenure in months may be blank if unavailable after asking. EMI Paid equals Principal Paid plus Interest Paid, excluding separate Prepayment and Other Charges. Opening Principal less Principal Paid and Prepayment equals Closing Principal. Use 0 for confirmed zero amounts. If unreported, leave Other Charges blank. Leave Prepayment blank only when the principal reconciles without it. Flag unsupported adjustments separately. Do not turn estimates into lender data.\",\n\"Exclude receivables, refundable deposits and reimbursements listed in Money lent and borrowed. Use only two report types from each broker. Reconcile opening cash and all movements in the Funds Statement to each month-end closing cash balance. Use the Holdings Statement for quantities, invested cost when available and security values at each month-end. Do not treat funding as security purchases or add transfers to closing balances. Include all brokers in one CSV. Add one Uninvested Money/Broker Balance row per account, including confirmed zeros. Use the same unique Account Name as the holdings and a stable separate Asset ID. Set Holding Name to Broker cash. Put closing cash in Current Value and supply Ownership Percentage. Leave instrument, quantity, unit, cost and loan ID blank. In Net Broker Funding, enter each month’s INR deposits from banks minus withdrawals back to banks from the Funds Statement on the broker cash row only. Net out reversals. Exclude trades, charges, dividends and opening balances. Use a negative number for a net withdrawal. Leave blank if unavailable or for non-cash holdings. Never use closing cash as net funding. Exclude collateral, margin limits, stock values and bank balances. Never infer cash from bank transfers. Ask if the balance is missing or negative. Consolidate all accounts. Ask me in one short group whether I own property, vehicles or physical gold or silver outside the statements, even if I have no broker. Ask only for missing details. For property ask for locality, type, area and unit, age and condition. For vehicles ask for make, model, variant, year, city, mileage and condition. For physical metals ask for net metal weight, unit and purity, excluding stones. Ask about other assets such as deposits, retirement accounts and funds held directly. Confirm ownership, purchase or disposal dates where relevant and optional month-end values. Never request full addresses or registration numbers. Use my supplied values or dated statement values first. For missing asset values, search for reliable historical market data in INR as of each requested month-end. Use closing prices or NAV for securities and dated local metal rates adjusted for purity and weight. On a non-trading day use the last published price on or before that date. For property and vehicles use comparable local transactions or resale evidence available by that date. Never substitute today's prices or use later data. Show the source links, price dates, calculations and estimated amounts separately from the CSV. Ask me to confirm estimates before finalising. If historical evidence is insufficient, browsing is unavailable or identification is unclear, ask me for the missing details or a value. Never guess, assume zero, or estimate cash, ownership or purchase cost. Reuse existing IDs, account names, categories and holding names. Ask me for the previous list if needed. Include zero rows for sold holdings. Valuation Date DD-MM-YYYY. Asset Category must be one of \"+cfg.cats.join(\", \")+\". Use stable alphanumeric IDs per holding across all dates. Supply gross cost and market value before ownership adjustment, ownership as a number from 1 to 100. Require name, account, ID, date, value, category and ownership. Cost, instrument, quantity, unit and loan ID may be blank if unavailable. Link only declared loans. Avoid duplicate holdings from overlapping reports. Verify totals by broker and date.\",\"Use one row per account. Balance Date DD-MM-YYYY must equal the month end. Type must be Receivable for money owed to me or Payable for informal debts I owe. Ask for each exact Name and remaining principal owed as of month end. Use the same unique names as bank hints, without colons. Ask about earlier outstanding amounts and partial repayments. Include confirmed settled balances as 0 when money moved during the month. Do not infer closing balances from transfers alone. Exclude registered loans and amounts in investments. No interest, fees or write-offs in principal movements. Verify totals by type.\"]\ncfg.samples.forEach((s,i)=>{\n let d=add(el(\"downloads\"),\"details\");add(d,\"summary\",cfg.names[i]+\" statement\")\n if(i===2){add(d,'p','For every broker, download both reports.');add(d,'div','1. Funds Statement • 01-'+p.month+' to '+p.end);add(d,'div','2. Holdings Statement • as of '+p.end);add(d,'p','Attach the reports and sample CSV in ChatGPT. Paste the prompt and answer its questions about property, vehicles and physical gold or silver. Review any month-end market estimates before uploading the CSV.')}\n for(let blank of [false,true]){let a=add(d,\"a\",blank?\"Blank CSV\":\"Sample CSV\");a.download=cfg.names[i]+(blank?\"-blank\":\"-example\")+\".csv\";a.href=URL.createObjectURL(new Blob([\"\\uFEFF\"+(blank?s.split(\"\\n\")[0]:s)+\"\\n\"],{type:\"text/csv;charset=utf-8\"}))}\n let b=add(d,\"button\",\"Copy ChatGPT prompt\"),t=add(d,\"textarea\")\n t.readOnly=true;t.value=\"Convert my attached \"+cfg.names[i]+\" statements to a downloadable UTF-8 CSV. Follow the exact sample headers, order and formats. Never include example rows. \"+([\"Use the exact previous account names and stable IDs. Never copy the example opening balance. Use only the complete month of \"+p.label+\". Verify coverage from 01-\"+p.month+\" through \"+p.end,\"Use only \"+p.month+\" with closing principal at \"+p.end,\"For each broker use the Funds Statement from 01-\"+p.month+\" through \"+p.end+\" and the Holdings Statement as of \"+p.end+\". Every Valuation Date must equal \"+p.end,\"Use closing balances on \"+p.end][i])+\". \"+formats[i]+\" Use plain numbers without commas or currency symbols. Quote fields containing commas and escape quotes. Report years 2026–2030. Read all pages first. If information is missing, unclear, inconsistent or unreadable, ask me grouped questions before generating the file. Do not ask for information already present. Do not invent amounts, IDs for existing accounts, or assume zero. Confirm new stable IDs with me. Explain how to obtain missing required details. Leave genuinely optional unknown fields blank. Resolve mandatory fields and reconcile all totals before producing the upload-ready file. Report discrepancies and checks separately. Headers: \"+s.split(\"\\n\")[0]\n b.onclick=()=>{t.select();b.textContent=document.execCommand(\"copy\")?\"Copied\":\"Press Ctrl/Cmd + C\"}\n})\nfunction step(review){el(\"entry\").hidden=el(\"guide\").hidden=review;el(\"go\").disabled=false;el(\"back\").hidden=el(\"check\").hidden=!review;el(\"go\").textContent=review?\"Save & match in sheet\":\"Validate & review\";el(\"msg\").textContent=\"\";window.scrollTo(0,0)}\nel(\"back\").onclick=()=>step(false)\nconst read=async input=>{let f=input.files[0];if(!f||!f.name.toLowerCase().endsWith(\".csv\")||f.size>4000000)throw Error(\"Choose a UTF-8 CSV under 4 MB.\");return f.text()}\nfunction fail(e){el(\"msg\").textContent=e.message||String(e);el(\"go\").disabled=false;el(\"back\").disabled=false}\nfunction bank(name){const r=add(el('banks'),'section'),n=add(r,'input'),f=add(r,'input');n.placeholder='Bank nickname';n.required=true;n.value=name;n.readOnly=!!name;f.type='file';f.accept='.csv';f.required=true;if(name){const l=add(r,'label','No activity '),c=add(l,'input');c.type='checkbox';c.onchange=()=>{f.disabled=c.checked;f.required=!c.checked}}else{const x=add(r,'button','Remove');x.type='button';x.onclick=()=>r.remove()}}\ncfg.banks.forEach(bank);el('more').onclick=()=>bank('');for(const id of ['loans','assets'])el(id).textContent=cfg[id].join('  •  ')||'No previous accounts.'\nfunction initPeople(data){\n el('asof').textContent='Closing balances on '+data.end\n if(data.monthly)add(el('people'),'p','For existing accounts, leave the closing amount blank to calculate it from matched transactions. Enter an amount to confirm the actual balance instead.')\n const sync=()=>{const none=!el('Payable').checked&&!el('Receivable').checked;el('moneyDetails').hidden=none;el('peopleFile').disabled=none;if(none)el('peopleFile').value=''}\n for(const type of ['Payable','Receivable']){\n  const lent=type==='Receivable',s=add(el('people'),'section'),title=add(s,'strong',lent?'Money I lent • owed to me':'Money I borrowed • I owe'),list=add(s,'div'),plus=add(s,'button',lent?'+ Add lending':'+ Add borrowing');plus.type='button'\n  function append(q){\n   const row=add(list,'div');row.dataset.kind=type;row.style.cssText='display:flex;align-items:end;flex-wrap:wrap;gap:4px;margin:5px 0'\n   const name=add(add(row,'label','Person or organisation '),'input');name.placeholder=lent?'Arjun':'Meera';name.maxLength=55;name.required=true;name.value=q.name||'';name.readOnly=!!q.name\n   if(q.name)add(row,'label','Opening ₹'+Number(q.close).toLocaleString('en-IN'))\n   if(q.link){add(row,'label','Linked to '+q.link+' • from holdings');row.dataset.link='yes';return}\n   const amt=add(add(row,'label','Closing ₹ '),'input');amt.type='number';amt.min=0;amt.step='0.01';amt.style.width='120px';amt.placeholder=q.name?'Auto':'Amount';amt.required=!q.name\n   if(!q.name){const del=add(row,'button','Remove');del.type='button';del.onclick=()=>row.remove();name.focus()}\n  }\n  const toggle=el(type),saved=(data.items||[]).filter(q=>q.type===type)\n  s.id='box'+type;toggle.checked=saved.some(q=>Number(q.close)>0)\n  plus.onclick=()=>append({});saved.forEach(append)\n  add(s,'small',lent?'Bank hints • LEND:Arjun or RECOVER:Arjun':'Bank hints • BORROW:Meera or REPAY:Meera')\n  toggle.onchange=()=>{s.hidden=!toggle.checked;s.querySelectorAll('input,button').forEach(x=>x.disabled=s.hidden);sync()};toggle.onchange()\n }\n}\nfunction peopleData(){const rows=[];for(const row of el('people').querySelectorAll('[data-kind]')){if(row.dataset.link||!el(row.dataset.kind).checked)continue;const [n,v]=row.querySelectorAll('input');if(n.readOnly&&v.value==='')continue;rows.push({type:row.dataset.kind,name:n.value.trim(),close:v.value})}return rows}\nfunction selectedPeople(){return ['Receivable','Payable'].filter(t=>el(t).checked)}\ninitPeople({end:p.end,monthly:true,items:cfg.people})\nif(cfg.notice){el('notice').hidden=false;el('notice').textContent='Preview only • '+cfg.notice;el('entry').querySelectorAll('input,button').forEach(x=>x.disabled=true);el('go').disabled=true;el('go').textContent='Preview only'}\nlet payload\nel('wizard').onsubmit=async e=>{e.preventDefault();el('go').disabled=true;el('msg').textContent='Checking…';try{\nif(cfg.notice)return; if(!el('check').hidden){if(!el('verified').checked)throw Error('Confirm your review before saving.');el('back').disabled=true;payload.verified=true;google.script.run.withFailureHandler(fail).withSuccessHandler(x=>{el('wizard').textContent=x}).finishMonthly(payload);return}\npayload={selectedPeople:selectedPeople(),people:peopleData(),period:p.key,banks:[],idle:[],carry:el('carry').checked};for(const row of el('banks').children){const name=row.children[0].value.trim(),f=row.children[1];if(f.disabled)payload.idle.push(name);else payload.banks.push({name,csv:await read(f)})}\nfor(const id of ['loan','inv','peopleFile'])if(el(id).files.length)payload[id]=await read(el(id))\ngoogle.script.run.withFailureHandler(fail).withSuccessHandler(v=>{el('stats').textContent='';v.forEach(t=>add(el('stats'),'p',t));el('verified').checked=false;step(true)}).previewMonthly(payload)\n}catch(e){fail(e)}}\n</script>"
+ ui.showModalDialog(HtmlService.createHtmlOutput(page.replace('/*CONFIG*/',()=>JSON.stringify(cfg).replace(/</g,'\\u003c'))).setWidth(870).setHeight(640),'Monthly update • '+per.label+(notice?' • Preview':''))
+}
+function estimateLoans_(d,rows){
+ if(!d.estimates)return
+ d.estimateNotes={}
+ for(const prev of d.estimates){
+ const id=prev[1],k='Pay '+prev[2]+' ['+id+']',paid=cents_(rows.reduce((n,r)=>n+(r[7]===k?r[3]-r[4]:0),0)),open=prev[14]
+ const r=prev.slice();r[0]=d.period.slice(5)+'-'+d.period.slice(0,4);r[7]=open;r[9]=r[10]=r[11]=r[12]=r[13]='';r[14]=open
+ let interest=cents_(open*Number(prev[8])/1200)
+ const daily=/^(SBI|STATE BANK OF INDIA)\b/i.test(String(prev[4]).trim())&&['Home loan','Car loan','Bike loan'].includes(prev[3])
+ if(daily){
+  const [yy,mm]=d.period.split('-').map(Number),days=new Date(Date.UTC(yy,mm,0)).getUTCDate()
+  let weighted=open*days
+  for(const tx of rows)if(tx[7]===k)weighted-=(tx[3]-tx[4])*(days-Number(tx[0].slice(0,2))+1)
+  interest=Math.round(Math.max(0,weighted)*Number(prev[8])/36500)
+ }
+ if(paid>0&&open>0&&prev[8]!==''&&prev[3]!=='Credit card'&&paid>=interest&&cents_(paid-interest)<=open){
+ r[9]=paid;r[10]=cents_(paid-interest);r[11]=interest;r[14]=cents_(open-r[10]);if(r[15]!=='')r[15]=Math.max(0,r[15]-1);d.estimateNotes[id]=daily?'Estimated daily • verify with lender':'Estimated • verify with lender'
+ }else d.estimateNotes[id]='Prior balance • need statement'
+ d.loans[d.loans.findIndex(x=>x[1]===id)]=r
+ }
+}
+function rollPeople_(d,rows){
+ if(!d.openPeople)return
+ for(const q of d.people){const key=personKey_(q);if(!Object.prototype.hasOwnProperty.call(d.openPeople,key))continue
+ const move=rows.reduce((n,r)=>n+(r[7]===key?r[3]-r[4]:0),0)*(q.type==='Receivable'?1:-1)
+ const amount=cents_(d.openPeople[key]+move-q.loss);fail_(amount>=0,'Check principal matched to '+key+'. It exceeds the outstanding balance. Enter interest separately.')
+ q.close=amount
+ }
+}
+function tagMonthly_(d,plan){
+ if(!d.monthly)return
+ for(const r of plan.audit)if(d.estimateNotes[r[1]])r[16]=d.estimateNotes[r[1]]
+ for(const line of plan.accounts){
+ if(line[1]==='Liability'){const audit=plan.audit.find(r=>r[2]===line[0]&&r[3]===line[2]);if(audit&&d.estimateNotes[audit[1]])line[5]=d.estimateNotes[audit[1]].split(' •')[0]}
+ if(line[1]==='Bank')line[3]=new Map(d.balances).get(line[0])
+ if(line[1]==='Expense'&&d.extra&&d.extra[line[0]]){line[2]=expenseGroups_[d.route[line[0]]];line[5]='Custom'}
+ }
+ for(const [name,v] of d.balances)if(!plan.accounts.some(r=>r[1]==='Bank'&&r[0]===name))plan.accounts.unshift([name,'Bank','Saving accounts',v,'','No activity',d.period])
+ const o=plan.out[d.period];for(const j of [11,12,15,30,31,32,33,81,83,85,86,92])if(o[j]===undefined&&d.priorValues.includes(j))o[j]=0
+}
+
+function monthlyBuild_(old,per,p){
+ const prior=new Map(old.balances),idle=new Set(p.idle||[]),used=new Set(),checks=[],estimates=[],carried=[]
+ fail_(p.banks.length,'Upload at least one bank CSV for this month.')
+ for(const n of idle)fail_(prior.has(n),'Unknown inactive bank '+n)
+ for(const x of p.banks){x.name=x.name.trim();fail_(!idle.has(x.name),'Remove the no-activity choice for '+x.name);used.add(x.name)}
+ for(const [n,v] of prior)fail_(used.has(n)||idle.has(n),'Include '+n+' or confirm no activity.')
+ const data={period:per.key,name:old.name,role:old.role,banks:p.banks,count:p.banks.length,loan:p.loan,inv:p.inv,types:[],cats:[]}
+ const a=parse_(data,per,old),bankMap=new Map(prior)
+ for(const name of used){const rr=a.banks.filter(r=>r[1]===name),first=rr[0],opening=cents_(first[5]+Number(first[3])-Number(first[4]))
+ if(prior.has(name))fail_(opening===cents_(prior.get(name)),name+' opens at ₹'+opening+' but last closed at ₹'+prior.get(name)+'. Check for missing or duplicate rows.')
+ bankMap.set(name,rr[rr.length-1][5])}
+ for(const name of idle)checks.push(name+' • no activity • ₹'+prior.get(name))
+ for(const r of old.loans){const n=a.loans.find(x=>x[1]===r[1]);if(n){fail_(n[2]===r[2]&&n[3]===r[3]&&n[4]===r[4],'Keep the same loan name, type and lender for '+r[1]);if(n[7]!==r[14])checks.push(r[1]+' • prior closing adjustment ₹'+cents_(n[7]-r[14])+' • lender balance used. Verify the previous month.')}
+ else if(r[14]>0){estimates.push(r);const c=r.slice();c[0]=per.month;a.loans.push(c)}}
+ for(const r of old.holds){const n=a.holds.find(x=>x[1]===r[1]);if(n){fail_(r[2]===n[2]&&r[3]===n[3]&&r[4]===n[4],'Keep category, account and holding name for '+r[1])}
+ else {fail_(p.carry===true,'Missing '+r[1]+'. Include it or confirm omitted holdings are unchanged.');const c=r.slice();c[0]=per.end;a.holds.push(c);carried.push(r[1])}}
+ checkCash_(a.holds);if(carried.length)checks.push('Confirmed unchanged • '+carried.join(', '))
+ const route={...old.route,...routes_(a.loans),...a.route};for(const q of old.people||[])delete route[personKey_(q)]
+ const items=(old.people||[]).map(q=>({...q,loss:0})),openPeople={},given=new Set()
+ const personal=(p.people||[]).map(q=>[per.end,q.type,String(q.name||'').trim().replace(/\s+/g,' '),q.close])
+ if(p.peopleFile)personal.push(...rows_(p.peopleFile,3))
+ checkSelectedPeople_({...p,existingTypes:items.map(q=>q.type)},personal.map(r=>r[1]))
+ for(const [dt,type,name,close] of personal){
+ fail_(dt===per.end,'Use balances at '+per.end);const key=personKey_({type,name});fail_(!given.has(key),'Duplicate '+key);given.add(key)
+ const q=items.find(x=>personKey_(x)===key);if(q)q.close=close;else items.push({type,name,close})}
+ for(const q of items){const key=personKey_(q);if(q.link){const h=a.holds.find(r=>r[1]===q.link);fail_(h,'Check link '+key);if(!given.has(key))q.close=h[9];delete route['Invest • '+h[4]+' ['+h[1]+']']}
+ else if(!given.has(key))openPeople[key]=q.close}
+ const people=verifyPeople_(items,'',per.end,a.holds,a.loans,route,[])
+ for(const r of a.banks)if(pc_(r[6])&&r[6].includes(':'))fail_(personGuess_(r,{people})[1],'Add the account for '+r[6]+' or correct the name.')
+ const closing={};[...bankMap.values()].forEach((v,i)=>{const j=Math.min(76,70+i);closing[j]=cents_((closing[j]||0)+v)})
+ const d={priorDebits:old.nextDebits||[],funding:a.funding,name:old.name,role:old.role,family:old.family,income:old.income,period:per.key,monthly:true,learning:old.learning,memory:old.memory||{},extra:old.extra||{},previousRows:(old.previousRows||0)+old.count,count:a.banks.length,balances:[...bankMap],closing,loans:a.loans,holds:a.holds,route,people,openPeople,estimates,carried,priorValues:Object.keys(old.out[old.period]).map(Number)}
+ const rows=records_({...d,banks:a.banks},d.name);learn_(rows,d);refunds_(rows,d);guidance_(rows);estimateLoans_(d,rows);rollPeople_(d,rows)
+ const plan=matched_(rows,d),need=ledger_(rows,d,plan);peoplePlan_(rows,d,plan);tagMonthly_(d,plan);d.out=plan.out
+ const pending=rows.filter(r=>!r[7]).length
+ const sums=ids=>cents_(ids.reduce((v,j)=>v+(d.out[per.key][j]||0),0)),inc=sums([21,22,23,24,25,26]),spend=sums([44,45,46,47,48,49,50,51,52,53,54,55,56]);checks.push('Matched income ₹'+inc+' • expenses ₹'+spend+' • disposable before investments ₹'+cents_(inc-spend)+(pending?' • provisional':''))
+ checks.unshift(per.label+' • '+rows.length+' transactions • '+rows.filter(r=>r[9]==='Learned').length+' learned • '+pending+' to review',...a.checks.filter(x=>!x.startsWith('Broker ')))
+ for(const r of plan.audit)checks.push(r[2]+' • ₹'+r[14]+' • '+r[16]);for(const q of people)checks.push(personKey_(q)+' • ₹'+q.close+(personKey_(q) in openPeople?' • based on matches':' • closing balance'))
+ checks.push('Personal balances • Receivables ₹'+plan.out[d.period][17]+' • Borrowings ₹'+plan.out[d.period][29])
+ checks.push('Assets outside banks ₹'+cents_(a.holds.reduce((v,r)=>v+r[9],0)+people.filter(q=>!q.link&&q.type==='Receivable').reduce((v,q)=>v+q.close,0))+' • Broker cash included ₹'+cents_(a.holds.filter(r=>r[2]===cashType_).reduce((v,r)=>v+r[9],0)))
+ const fundingCheck=reconcileFunds_(rows,a.holds,d.funding);if(fundingCheck)checks.push(fundingCheck.detail)
+ if(need)checks.push('Check broker cash before relying on net worth.')
+ return {d,plan,rows,checks,pending,need}
+}
+function previewMonthly(p){const b=SpreadsheetApp.getActive(),{d,per}=monthReady_(b,p),result=monthlyBuild_(d,per,p);paint_(b,result.plan,{});return result.checks}
+
+function compactBank_(s,start,rows){
+ if(!rows.length)return
+ const memo=s.getRange(start,3,rows.length,1)
+ memo.setNotes(rows.map(r=>[r[2]])).setValues(rows.map(r=>[r[2].replace(/[\r\n]+/g,' ')]))
+ s.getRange(start,1,rows.length,11).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP).setVerticalAlignment('middle');s.setRowHeightsForced(start,rows.length,22);s.setColumnWidth(3,340)
+}
+function statementRows_(s,rows,w,period,append){
+ const name=s.getName(),last=s.getLastRow(),loan=name==='Loan Statements',key=loan?period.slice(5)+'-'+period.slice(0,4):endPeople_(period)
+ if(!append&&last>4){
+ const dates=s.getRange(5,1,last-4,1).getValues().flat(),idx=dates.map((x,i)=>x===key?i+5:0).filter(Boolean)
+ if(idx.length){fail_(idx.length<=rows.length,'Check '+name+' for duplicate month rows.');const ids=s.getRange(5,2,last-4,1).getValues().flat(),map=new Map(rows.map(r=>[r[1],r]));for(const i of idx){const id=ids[i-5];fail_(map.has(id),'Check statement ID '+id);s.getRange(i,1,1,w).setValues([map.get(id)]);map.delete(id)}rows=[...map.values()]}
+ }
+ if(!rows.length)return
+ if(s.getFilter())s.getFilter().remove()
+ if(s.getMaxRows()<last+rows.length)s.insertRowsAfter(s.getMaxRows(),last+rows.length-s.getMaxRows())
+ const rg=s.getRange(last+1,1,rows.length,w);rg.setNumberFormat('@').setFontFamily('Arial').setFontSize(10).setBackground('#ffffff').setBorder(true,true,true,true,true,true,'#b7b7b7',SpreadsheetApp.BorderStyle.SOLID)
+ const cols=loan?[7,8,10,11,12,13,14,15]:w===11?[4,5,6]:[9,10,13]
+ for(const j of cols)s.getRange(last+1,j,rows.length,1).setNumberFormat('"₹"#,##0.00;[Red]("₹"#,##0.00);0')
+ rg.setValues(rows);s.getRange(4,1,last+rows.length-3,w).createFilter()
+}
+function currentBanner_(s,d,need){
+ bankBanner_(s,need);if(!d.monthly)return
+ const m=d.period.slice(5)+'-'+d.period.slice(0,4),cond='A5:A,"*-'+m+'"'
+ s.getRange('A2').setValue(m+' • H • Receivable = lent / recovered, Payable = borrowed / repaid. I for expenses. Prior months are closed. Learning in K3, refresh in K2.'+(need?' Check broker cash.':''))
+ s.getRange('A3').setFormula('=COUNTIFS('+cond+',H5:H,"<>")&" matched • "&COUNTIFS('+cond+',H5:H,"")&" pending | Debits ₹"&TEXT(SUMIFS(D5:D,'+cond+',H5:H,""),"#,##0.00")&" • Credits ₹"&TEXT(SUMIFS(E5:E,'+cond+',H5:H,""),"#,##0.00")&IF(COUNTIF(J5:J,"Refresh needed")+COUNTIF(J5:J,"Cleared")," • Refresh required","")')
+}
+function finishMonthly(p){return lock_(()=>{
+ fail_(p.verified===true,'Verify the totals before saving.')
+ const b=SpreadsheetApp.getActive(),ctx=monthReady_(b,p),old=ctx.d,{d,plan,rows,pending,need}=monthlyBuild_(old,ctx.per,p),apply=paint_(b,plan,{})
+ const s=b.getSheetByName('Bank Statements'),lo=b.getSheetByName('Loan Statements'),inv=b.getSheetByName('Investment Statements'),ac=b.getSheetByName('Accounts'),start=s.getLastRow()+1
+ const original=[s,lo,inv].map(t=>[t,t.getLastRow()]),accounts=ac.getRange(5,1,ac.getLastRow()-4,7).getValues(),title=ac.getRange('A3').getValue()
+ const year=b.getSheetByName(d.period.slice(0,4)),col=7+Number(d.period.slice(5)),oldValues=year.getRange(1,col,99,1).getValues()
+ try{
+ statementRows_(s,rows,11,d.period,true);compactBank_(s,start,rows)
+ for(const [j,options] of [[8,Object.keys(d.route)],[9,behaviour_]])s.getRange(start,j,d.count,1).setBackground('#faf7ef').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(options,true).setAllowInvalid(false).build())
+ statementRows_(lo,plan.audit,17,d.period,true);statementRows_(inv,d.holds,13,d.period,true)
+ table_(ac,plan.accounts,7);ac.getRange('A3').setValue('View only • '+d.role+' • '+d.period+' • '+pending+' pending'+(need?' • Check broker cash':''));currentBanner_(s,d,need)
+ apply();SpreadsheetApp.flush();save_(b,d);SpreadsheetApp.flush()
+ }catch(err){
+ for(const [t,n] of original){if(t.getFilter())t.getFilter().remove();if(t.getLastRow()>n)t.getRange(n+1,1,t.getLastRow()-n,t===s?11:t===lo?17:13).clear();if(n>4)t.getRange(4,1,n-3,t===s?11:t===lo?17:13).createFilter()}
+ for(const j of Object.keys(d.out[d.period]))if(oldValues[reportRow_(j)-1][0]==='')year.getRange(reportRow_(j),col).clearContent()
+ table_(ac,accounts,7);ac.getRange('A3').setValue(title);currentBanner_(s,old,false);save_(b,old);throw err
+ }
+ s.activate();s.getRange(start,8).activate();return 'Saved '+ctx.per.label+' • '+pending+' pending. Match in H and I, then tick K2.'
+})}
+function page_(){return "<!DOCTYPE html><meta charset=\"utf-8\"><style>\nbody{font:14px Arial;color:#17283b;margin:12px}h3{background:#1c4587;color:white;font-size:15px;padding:10px}label{display:inline-block;margin:5px}input,select,textarea{font:14px Arial;padding:7px;border:1px solid #999;background:#faf7ef;max-width:100%;box-sizing:border-box}input[type=number]{width:85px}button,a{display:inline-block;border:0;padding:9px;margin:4px;background:#cde2ff;color:#13315e;font:bold 13px Arial;cursor:pointer;text-decoration:none}button.main{background:#1c4587;color:white}p,li{line-height:1.5}summary{padding:10px;background:#ebebeb;cursor:pointer;font-weight:bold}details{margin:10px 0}textarea{width:99%;height:110px}#msg{padding:8px;background:#fff1d5;white-space:pre-wrap}#msg:empty{display:none}section{padding:6px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}small{color:#46596f}#bar{position:sticky;bottom:0;background:white;padding:7px 0}button:disabled{opacity:.5}\n</style><div id=\"periodPick\" style=\"background:#faf7ef;padding:8px\"><label><b>Setup period</b> <select id=\"mode\"><option value=\"last\">Last completed month</option><option value=\"jan\">From January 2026</option><option value=\"custom\">Custom period</option></select></label><span id=\"custom\" hidden><label>From <select id=\"from\"></select></label><label>To <select id=\"to\"></select></label></span><div id=\"help\" style=\"padding:4px\"></div></div><h3 id=\"period\"></h3><div id=\"guide\"><h3>Prepare your CSV files</h3>\nDownload a sample. Attach it and your original statements to ChatGPT, then paste the matching prompt. Answer its questions and check the totals before uploading the returned CSV. Remove unnecessary identifiers first. Use each sample's exact headers.\n<div id=\"downloads\"></div></div>\n<form id=\"wizard\"><div id=\"entry\">\n<h3>1　Your household</h3>\n<label>Name <input id=\"person\" required maxlength=\"70\"></label>\n<select id=\"role\"><option>Family Leader</option><option>Family Member</option></select>\n<label>Income sources <input id=\"income\" placeholder=\"Salary, business…\"></label>\n<p><span id=\"familyLabel\">Contributors and expected amounts</span> <input id=\"family\" size=\"40\" placeholder=\"Optional\"></p>\n<h3>2　Bank statements</h3><label>Learn from my matches <select id=\"learning\"><option>Auto after 2</option><option>Suggest only</option><option>Off</option></select></label><br><small>Auto after 2 suggests after one manual match and fills after two consistent matches. Change this in Bank Statements K3 and tick K2. Off pauses learning and keeps saved matches.</small>\n<label>Number of accounts <input type=\"number\" id=\"count\" min=\"1\" max=\"50\" value=\"1\" required></label>\n<p>Upload one complete CSV per bank account for the period shown above. Include every transaction and running balance. Accounts beyond seven share the final annual bank row.</p><div id=\"banks\"></div>\n<h3>3　Loans</h3>\n<label>Distinct loans in the file <input id=\"num\" type=\"number\" min=\"0\" max=\"100\" value=\"0\" required></label><div id=\"types\"></div><div id=\"loanBox\">One loan CSV for all declared accounts <input type=\"file\" accept=\".csv\" id=\"loan\"></div>\n<h3>4　Month-end holdings</h3><p>For each broker, download the <b>Funds Statement</b> for the full period and the <b>Holdings Statement</b> as of each month-end. Attach them with the sample CSV in ChatGPT and paste the investment prompt.</p><p>When asked, describe any property, vehicles or physical gold and silver. If you leave a value blank, ChatGPT will look for a market estimate as of that month-end. Review the sources and amounts before uploading one combined CSV.</p>\n<p>Include one Uninvested Money/Broker Balance row per broker account per month, even if its confirmed cash balance is zero.</p><div id=\"cats\"></div><p id=\"investmentBox\">One consolidated investment CSV <input type=\"file\" id=\"inv\" accept=\".csv\"></p>\n<small>Unselected categories stay available in your annual reports. Keep account and holding IDs consistent across months.</small><h3>5　Money lent and borrowed</h3><div style=\"display:flex;flex-wrap:wrap;gap:12px\"><label><input type=\"checkbox\" id=\"Payable\" aria-controls=\"boxPayable\"> Do you owe anyone money?</label><label><input type=\"checkbox\" id=\"Receivable\" aria-controls=\"boxReceivable\"> Does anyone owe you money?</label></div><div id=\"moneyDetails\" hidden><p id=\"asof\" style=\"font-weight:bold\"></p><div id=\"people\"></div><p style=\"font-size:13px\">Enter the principal still owed at month end. Use ₹0 for a settled account with activity. Exclude formal loans and amounts already included in assets.</p><details><summary>Optional bulk upload • CSV</summary><p>Tick the relevant boxes above. Include each account only once across the form and file.</p><input type=\"file\" id=\"peopleFile\" accept=\".csv\"></details></div></div>\n<div id=\"check\" hidden><h3>6　Check your statement totals</h3><div id=\"stats\"></div><label><input type=\"checkbox\" id=\"verified\"> I checked the complete month, bank totals, closing balances and any repeated rows.</label><p>Review automatic matches in H and I. Use K for suggestions and tick K2 to refresh. Bank transfers measure funding. The investment CSV provides month-end broker cash.</p></div>\n<div id=\"bar\"><div id=\"msg\" role=\"alert\"></div><button id=\"back\" hidden type=\"button\">Back</button><button class=\"main\" id=\"go\">Validate & review</button></div></form>\n<script>\nconst cfg=/*CONFIG*/,el=id=>document.getElementById(id),add=(p,tag,text)=>{let a=document.createElement(tag);a.textContent=text||\"\";p.append(a);return a}\n\nconst calendar=cfg.calendar,p=cfg.period\nfor(const item of calendar.slice().reverse())for(const id of ['from','to'])el(id).add(new Option(item.label,item.key))\nel('from').value=el('to').value=calendar[Math.max(0,calendar.length-2)].key\nfunction renderPeriod(){\n const custom=el('mode').value==='custom';el('custom').hidden=!custom\n const end=custom?el('to').value:calendar[calendar.length-1].key\n const from=custom?el('from').value:el('mode').value==='jan'?'2026-01':end\n const span=calendar.filter(x=>x.key>=from&&x.key<=end)\n el('go').disabled=!span.length;el('guide').hidden=!span.length\n if(!span.length){el('period').textContent='Choose an end month on or after the start month.';el('help').textContent='';return}\n Object.assign(p,span[span.length-1]);cfg.from=from\n const first=span[0],multi=span.length>1,dates=span.map(x=>x.end).join(', ')\n el('help').textContent=multi?span.length+' months • One combined file per bank. Include a closing row for each loan and holding from its first month onward, including zeros after closure.':'For a single month, choose the same From and To month.'\n el('period').textContent='Bank • 01-'+first.month+' to '+p.end+'   |   Loans & holdings • '+(multi?'each month end':p.end)\n el('asof').textContent='Closing balances on '+p.end\n const files=cfg.sets.slice(calendar.indexOf(first),calendar.indexOf(span[span.length-1])+1)\n const samples=files[0].map((file,i)=>{\n const out=[file.split('\\n')[0]];let loan=1800000\n files.forEach((set,j)=>{if(i===3&&j!==files.length-1)return\n for(const line of set[i].split('\\n').slice(1)){let r=line.split(',');if(i===0)r[4]=(+r[4]+24040*j).toFixed(2)\n if(i===1){r[7]=loan;r[11]=Math.round(loan*8/12)/100;r[10]=Math.round((18760-r[11])*100)/100;loan=Math.round((loan-r[10])*100)/100;r[14]=loan;r[15]=156-j}\n if(i===2&&r[1]==='MF01'){r[8]=50000+5000*j;r[9]=55000+5000*j}\n if(i===3)r[3]=3000*files.length;out.push(r.join(','))}}\n );return out.join('\\n')})\n el('downloads').querySelectorAll('a').forEach(a=>URL.revokeObjectURL(a.href));el('downloads').replaceChildren()\n\nel('learning').value=cfg.learning\n\nconst formats=[\n\"One combined bank account per file. DD-MM-YYYY, oldest first. Preserve original remarks verbatim and append any separate transaction reference or UTR in the same remarks field for matching. Keep reversals and refunds as individual rows with their original reference. Use REF for refunds. Keep loan references in direct debits. Preserve all remarks and every row including transfers and repeated payments. Use one of Debit or Credit, leave the other empty. Require a running Balance. Check starting and ending balances, transaction count, total credits and debits. Ask about missing pages and significant unidentified income, transfers, EMIs and investments. Hint is optional. Use only a confident code from this legend or leave blank. Use BROKER for deposits to and withdrawals from a broker. Ask who lent or borrowed money, which transfers are repayments, and whether reimbursements were advances. Use LEND:Arjun for principal paid out, RECOVER:Arjun for its return, BORROW:Meera for a loan received, REPAY:Meera for returning principal, REIM:Company for reimbursable payments and recoveries. Use the exact account name after the colon. If unclear leave blank. Keep combined principal and interest payments unhinted and flag them separately. HEALTH covers wellness, MED covers medical costs, REPAIR covers repairs. Never infer avoidable behaviour. \"+Object.entries(cfg.hints).map(a=>a.join(\" = \")).join(\", \"),\n\"For new loans, use a unique loan ID ending in the last four loan account digits when available. Keep existing IDs. Exclude informal Payables entered in Money lent and borrowed. Consolidate all loans, one row per loan per month MM-YYYY. Use stable alphanumeric IDs. Loan Type must be one of \"+cfg.types.join(\", \")+\". Start dates DD-MM-YYYY. Ask about purpose, disbursement, interest terms, principal, EMI, prepayments and charges. Start date, original principal, annual rate in percent and tenure in months may be blank if unavailable after asking. EMI Paid equals Principal Paid plus Interest Paid, excluding separate Prepayment and Other Charges. Opening Principal less Principal Paid and Prepayment equals Closing Principal. Use 0 for confirmed zero amounts. If unreported, leave Other Charges blank. Leave Prepayment blank only when the principal reconciles without it. Flag unsupported adjustments separately. Do not turn estimates into lender data.\",\n\"Exclude receivables, refundable deposits and reimbursements listed in Money lent and borrowed. Use only two report types from each broker. Reconcile opening cash and all movements in the Funds Statement to each month-end closing cash balance. Use the Holdings Statement for quantities, invested cost when available and security values at each month-end. Do not treat funding as security purchases or add transfers to closing balances. Include all brokers in one CSV. Add one Uninvested Money/Broker Balance row per account, including confirmed zeros. Use the same unique Account Name as the holdings and a stable separate Asset ID. Set Holding Name to Broker cash. Put closing cash in Current Value and supply Ownership Percentage. Leave instrument, quantity, unit, cost and loan ID blank. In Net Broker Funding, enter each month’s INR deposits from banks minus withdrawals back to banks from the Funds Statement on the broker cash row only. Net out reversals. Exclude trades, charges, dividends and opening balances. Use a negative number for a net withdrawal. Leave blank if unavailable or for non-cash holdings. Never use closing cash as net funding. Exclude collateral, margin limits, stock values and bank balances. Never infer cash from bank transfers. Ask if the balance is missing or negative. Consolidate all accounts. Ask me in one short group whether I own property, vehicles or physical gold or silver outside the statements, even if I have no broker. Ask only for missing details. For property ask for locality, type, area and unit, age and condition. For vehicles ask for make, model, variant, year, city, mileage and condition. For physical metals ask for net metal weight, unit and purity, excluding stones. Ask about other assets such as deposits, retirement accounts and funds held directly. Confirm ownership, purchase or disposal dates where relevant and optional month-end values. Never request full addresses or registration numbers. Use my supplied values or dated statement values first. For missing asset values, search for reliable historical market data in INR as of each requested month-end. Use closing prices or NAV for securities and dated local metal rates adjusted for purity and weight. On a non-trading day use the last published price on or before that date. For property and vehicles use comparable local transactions or resale evidence available by that date. Never substitute today's prices or use later data. Show the source links, price dates, calculations and estimated amounts separately from the CSV. Ask me to confirm estimates before finalising. If historical evidence is insufficient, browsing is unavailable or identification is unclear, ask me for the missing details or a value. Never guess, assume zero, or estimate cash, ownership or purchase cost. Valuation Date DD-MM-YYYY. Asset Category must be one of \"+cfg.assets.join(\", \")+\". Use stable alphanumeric IDs per holding across all dates. Supply gross cost and market value before ownership adjustment, ownership as a number from 1 to 100. Require name, account, ID, date, value, category and ownership. Cost, instrument, quantity, unit and loan ID may be blank if unavailable. Link only declared loans. Avoid duplicate holdings from overlapping reports. Verify totals by broker and date.\",\"Use one row per account. Balance Date DD-MM-YYYY must equal the month end. Type must be Receivable for money owed to me or Payable for informal debts I owe. Ask for each exact Name and remaining principal owed as of month end. Use the same unique names as bank hints, without colons. Ask about earlier outstanding amounts and partial repayments. Include confirmed settled balances as 0 when money moved during the month. Do not infer closing balances from transfers alone. Exclude registered loans and amounts in investments. No interest, fees or write-offs in principal movements. Verify totals by type.\"]\nsamples.forEach((s,i)=>{\n let d=add(el(\"downloads\"),\"details\");add(d,\"summary\",cfg.names[i]+\" statement\")\n if(i===2){add(d,'p','For every broker, download both reports.');add(d,'div','1. Funds Statement • 01-'+first.month+' to '+p.end);add(d,'div','2. Holdings Statement • as of '+dates);add(d,'p','Attach the reports and sample CSV in ChatGPT. Paste the prompt and answer its questions about property, vehicles and physical gold or silver. Review any month-end market estimates before uploading the CSV.')}\n for(let blank of [false,true]){let a=add(d,\"a\",blank?\"Blank CSV\":\"Sample CSV\");a.download=cfg.names[i]+(blank?\"-blank\":\"-example\")+\".csv\";a.href=URL.createObjectURL(new Blob([\"\\uFEFF\"+(blank?s.split(\"\\n\")[0]:s)+\"\\n\"],{type:\"text/csv;charset=utf-8\"}))}\n let b=add(d,\"button\",\"Copy ChatGPT prompt\"),t=add(d,\"textarea\")\n t.readOnly=true;t.value=\"Convert my attached \"+cfg.names[i]+\" statements to a downloadable UTF-8 CSV. Follow the exact sample headers, order and formats. Never include example rows. \"+(['Use the full period from 01-'+first.month+' through '+p.end+' in a single file per bank. Check each monthly opening against the previous closing balance.','Include each loan from its first active month through the end of this period. Include zero rows after closure. Reconcile monthly opening and closing principal. Month ends are '+dates,'For each broker use the Funds Statement from 01-'+first.month+' through '+p.end+' and a Holdings Statement as of each listed month-end. Use a separate row per holding per applicable month end, including zero valuations after disposal. Month ends are '+dates,'Use final balances as of '+p.end+' only, including settled accounts with activity during this period.'][i])+\". \"+formats[i]+\" Use plain numbers without commas or currency symbols. Quote fields containing commas and escape quotes. Report years 2026–2030. Read all pages first. If information is missing, unclear, inconsistent or unreadable, ask me grouped questions before generating the file. Do not ask for information already present. Do not invent amounts, IDs for existing accounts, or assume zero. Confirm new stable IDs with me. Explain how to obtain missing required details. Leave genuinely optional unknown fields blank. Resolve mandatory fields and reconcile all totals before producing the upload-ready file. Report discrepancies and checks separately. Headers: \"+s.split(\"\\n\")[0]\n b.onclick=()=>{t.select();b.textContent=document.execCommand(\"copy\")?\"Copied\":\"Press Ctrl/Cmd + C\"}\n})\n}\nel(\"mode\").onchange=el(\"from\").onchange=el(\"to\").onchange=renderPeriod\nel(\"wizard\").hidden=cfg.only\nel(\"role\").onchange=()=>el(\"familyLabel\").textContent=el(\"role\").selectedIndex?\"Recipient and monthly amount\":\"Contributors and expected amounts\"\nfunction resize(){\n for(const [id,field] of [[\"banks\",\"count\"],[\"types\",\"num\"]]){\n  let p=el(id),n=Math.max(0,Math.min(+el(field).max,Math.floor(+el(field).value)))\n  while(p.children.length>n)p.lastChild.remove()\n  while(p.children.length<n){\n   let r=add(p,\"section\",(id===\"banks\"?\"Bank \":\"Loan \")+(p.children.length+1)+\"   \")\n   if(id===\"banks\"){let name=add(r,\"input\");name.required=true;name.placeholder=\"Unique nickname\";let f=add(r,\"input\");f.type=\"file\";f.accept=\".csv\";f.required=true}\n   else{let list=add(r,\"select\");cfg.types.forEach(x=>list.add(new Option(x,x)))}\n  }\n }\n el(\"loanBox\").hidden=!+el(\"num\").value;el(\"loan\").required=!el(\"loanBox\").hidden\n el(\"investmentBox\").hidden=!document.querySelector(\"#cats :checked\");el(\"inv\").required=!el(\"investmentBox\").hidden\n}\ncfg.assets.forEach(x=>{let l=add(el(\"cats\"),\"label\"),c=add(l,\"input\");c.type=\"checkbox\";c.value=x;l.append(x);c.onchange=resize})\nel(\"num\").onchange=el(\"count\").onchange=resize;resize()\n\nfunction initPeople(data){\n el('asof').textContent='Closing balances on '+data.end\n if(data.monthly)add(el('people'),'p','For existing accounts, leave the closing amount blank to calculate it from matched transactions. Enter an amount to confirm the actual balance instead.')\n const sync=()=>{const none=!el('Payable').checked&&!el('Receivable').checked;el('moneyDetails').hidden=none;el('peopleFile').disabled=none;if(none)el('peopleFile').value=''}\n for(const type of ['Payable','Receivable']){\n  const lent=type==='Receivable',s=add(el('people'),'section'),title=add(s,'strong',lent?'Money I lent • owed to me':'Money I borrowed • I owe'),list=add(s,'div'),plus=add(s,'button',lent?'+ Add lending':'+ Add borrowing');plus.type='button'\n  function append(q){\n   const row=add(list,'div');row.dataset.kind=type;row.style.cssText='display:flex;align-items:end;flex-wrap:wrap;gap:4px;margin:5px 0'\n   const name=add(add(row,'label','Person or organisation '),'input');name.placeholder=lent?'Arjun':'Meera';name.maxLength=55;name.required=true;name.value=q.name||'';name.readOnly=!!q.name\n   if(q.name)add(row,'label','Opening ₹'+Number(q.close).toLocaleString('en-IN'))\n   if(q.link){add(row,'label','Linked to '+q.link+' • from holdings');row.dataset.link='yes';return}\n   const amt=add(add(row,'label','Closing ₹ '),'input');amt.type='number';amt.min=0;amt.step='0.01';amt.style.width='120px';amt.placeholder=q.name?'Auto':'Amount';amt.required=!q.name\n   if(!q.name){const del=add(row,'button','Remove');del.type='button';del.onclick=()=>row.remove();name.focus()}\n  }\n  const toggle=el(type),saved=(data.items||[]).filter(q=>q.type===type)\n  s.id='box'+type;toggle.checked=saved.some(q=>Number(q.close)>0)\n  plus.onclick=()=>append({});saved.forEach(append)\n  add(s,'small',lent?'Bank hints • LEND:Arjun or RECOVER:Arjun':'Bank hints • BORROW:Meera or REPAY:Meera')\n  toggle.onchange=()=>{s.hidden=!toggle.checked;s.querySelectorAll('input,button').forEach(x=>x.disabled=s.hidden);sync()};toggle.onchange()\n }\n}\nfunction peopleData(){const rows=[];for(const row of el('people').querySelectorAll('[data-kind]')){if(row.dataset.link||!el(row.dataset.kind).checked)continue;const [n,v]=row.querySelectorAll('input');if(n.readOnly&&v.value==='')continue;rows.push({type:row.dataset.kind,name:n.value.trim(),close:v.value})}return rows}\nfunction selectedPeople(){return ['Receivable','Payable'].filter(t=>el(t).checked)}\ninitPeople({end:p.end})\nrenderPeriod()\nlet payload\nfunction step(review){el('periodPick').hidden=review;el(\"entry\").hidden=el(\"guide\").hidden=review;el(\"go\").disabled=false;el(\"back\").hidden=el(\"check\").hidden=!review;el(\"go\").textContent=review?\"Save & match in sheet\":\"Validate & review\";el(\"msg\").textContent=\"\";window.scrollTo(0,0)}\nel(\"back\").onclick=()=>step(false)\nfunction preview(v){\n el(\"stats\").textContent=v.count+\" bank transactions • \"+v.loans+\" loans • \"+v.assets+\" valuations\"\n v.checks.forEach(x=>add(el(\"stats\"),\"p\",x))\n add(el('stats'),'p','Total debt including personal borrowings ₹'+v.debt+' • Assets outside banks including receivables ₹'+v.value)\n el('verified').checked=false\n step(true)\n}\nconst read=async input=>{let f=input.files[0];if(!f||!f.name.toLowerCase().endsWith(\".csv\")||f.size>4000000)throw Error(\"Choose a UTF-8 CSV under 4 MB.\");return f.text()}\nfunction fail(e){el(\"msg\").textContent=e.message||String(e);el(\"go\").disabled=false;el(\"back\").disabled=false}\nel(\"wizard\").onsubmit=async e=>{\n e.preventDefault();el(\"go\").disabled=true;el(\"msg\").textContent=\"Working…\"\n try{\n if(!el(\"check\").hidden){\n if(!el('verified').checked)throw Error('Confirm the totals before saving.')\n payload.verified=true\n el(\"back\").disabled=true\n google.script.run.withFailureHandler(fail).withSuccessHandler(x=>{el(\"wizard\").textContent=x}).finishFinance(payload);return\n }\n payload={learning:el('learning').value,from:cfg.from,period:cfg.period.key,name:el(\"person\").value,role:el(\"role\").value,income:el(\"income\").value,family:el(\"family\").value,count:+el(\"count\").value,banks:[],types:Array.from(document.querySelectorAll(\"#types select\"),x=>x.value),cats:Array.from(document.querySelectorAll(\"#cats :checked\"),x=>x.value)}\n  payload.selectedPeople=selectedPeople();payload.people=peopleData();if(el('peopleFile').files.length)payload.peopleCsv=await read(el('peopleFile'))\n for(const row of el(\"banks\").children)payload.banks.push({name:row.children[0].value.trim(),csv:await read(row.children[1])})\n if(payload.types.length)payload.loan=await read(el(\"loan\"))\n if(payload.cats.length)payload.inv=await read(el(\"inv\"))\n google.script.run.withFailureHandler(fail).withSuccessHandler(preview).previewFinance(payload)\n }catch(err){fail(err)}\n}\n</script>"}
