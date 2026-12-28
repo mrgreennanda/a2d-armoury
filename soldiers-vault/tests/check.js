@@ -41,13 +41,14 @@ function simulate(input,prior,edit){
  const payload=JSON.parse(JSON.stringify(input))
  let ready=false
  const render=new Function('document','google','return ('+reviewPersonal.toString()+')')(document,{script:{run:api}})
- render(payload,!!prior.people,()=>{ready=true},e=>{throw e})
+ const flags={Receivable:{},Payable:{}}
+ const save=render(reviewModel_(payload,prior),document.body,k=>flags[k])
+ assert.equal(flags.Receivable.checked,true)
  const find=t=>nodes.filter(n=>n.textContent===t).at(-1)
- const button=find('Continue to validation')
+ const button=save.status
  edit(nodes,find,button)
  assert.equal(button.disabled,false)
- button.onclick()
- assert.equal(ready,true)
+ save(payload)
  return payload
 }
 const office=simulate(missing,{},(nodes,find,button)=>{
@@ -174,7 +175,9 @@ for(const monthly of [false,true]){
  const html=vm.runInNewContext(source+'\n'+(monthly?monthlyLine.trim()+';page':'page_()'),{},{timeout:5000})
  const script=html.split('<script>')[1].split('</script>')[0].replace('/*CONFIG*/','{}')
  new Function(script)
- assert.equal(script.includes('reviewPersonal(payload,'+monthly),true)
+ assert.equal(script.includes('applyReview(payload);'),true)
+ assert.equal(script.includes('const applyReview=inlineVault('),true)
+ assert.equal(script.includes('position:fixed;inset:0;overflow:auto;background:white'),false)
  const start=script.indexOf('const reviewPrompt=')
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
  const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
@@ -187,3 +190,50 @@ for(const monthly of [false,true]){
  assert.equal(formats[3].includes('one row per Type and Name'),true)
 }
 console.log('PASS: setup and monthly reconciliation prompts')
+
+// Run the upload listeners with fake file controls and real CSV parsing.
+async function inlineChecks(monthly){
+ const createElement=tag=>({tag,style:{},children:[],events:{},files:[],value:'',appendChild(x){this.children.push(x)},append(x){if(typeof x!=='string')this.children.push(x)},after(x){this.next=x},replaceChildren(){this.children=[]},setAttribute(){},addEventListener(k,f){this.events[k]=f},querySelectorAll(t){return this.children.flatMap(c=>[...(c.tag===t?[c]:[]),...c.querySelectorAll(t)])}})
+ const ids={},el=k=>ids[k],add=(r,t,l)=>{const e=createElement(t);e.textContent=l||'';r.append(e);return e}
+ for(const k of ['asof','carry','banks','inv','loan','peopleFile','people','Payable','Receivable','num','types',...(monthly?[]:['loanBox','cats','investmentBox'])])ids[k]=createElement('div')
+ const bank=add(el('banks'),'section'),name=add(bank,'input'),file=add(bank,'input')
+ name.value='Demo Bank'
+ const resize=()=>{el('types').replaceChildren();for(let i=0;i<+el('num').value;i++)add(el('types'),'select')}
+ const run={withFailureHandler(){return this},withSuccessHandler(ok){this.ok=ok;return this},personalReviewData(data){this.ok(reviewModel_(data,{}))},vaultPreviewFile(csv,k){this.ok(vaultPreviewFile(csv,k))}}
+ const boot=new Function('document','google','el','add','resize','cfg','p','read','reviewPersonal','return ('+inlineVault.toString()+')')
+ const apply=boot({createElement},{script:{run}},el,add,resize,{}, {key:p.period},async f=>f.files[0],new Function('document','return ('+reviewPersonal.toString()+')')({createElement}))(monthly)
+ file.files=[p.banks[0].csv]
+ await el('banks').events.change()
+ assert.equal(el('Payable').checked,true)
+ assert.equal(el('Receivable').checked,true)
+ file.files=[p.banks[0].csv.split('\n').slice(0,5).join('\n')]
+ await el('banks').events.change()
+ assert.equal(el('Payable').checked,false)
+ assert.equal(el('Receivable').checked,false)
+ el('loan').files=[p.loan];await el('loan').onchange()
+ if(!monthly)assert.equal(el('types').children[0].value,'Home loan')
+ const inv=el('inv'),checks=()=> (el('cats')||inv.next).querySelectorAll('input').filter(c=>c.checked).map(c=>c.value).join()
+ inv.files=[p.inv];await inv.onchange()
+ assert.equal(checks(),'Mutual Funds')
+ const history=p.inv+'\n'+p.inv.split('\n').slice(1).join('\n').replaceAll('31-01-2026','28-02-2026')
+ inv.files=[history];await inv.onchange()
+ assert.equal((monthly?inv.next.next:el('investmentBox').next).querySelectorAll('summary').length,4)
+ const alt=p.inv.replace('Mutual Funds','Stocks').replace('55000,100','55000,50')
+ inv.files=[alt];await inv.onchange()
+ assert.equal(checks(),'Stocks')
+ const panel=monthly?inv.next.next:el('investmentBox').next
+ const val=panel.querySelectorAll('input')[0]
+ val.value='60000';val.oninput()
+ assert.equal(panel.children.some(x=>x.textContent.includes('₹33,000')),true)
+ const input={...p,banks:[{name:name.value,csv:file.files[0]}],cats:['Stocks'],inv:alt}
+ apply(input)
+ assert.equal(parse_(input).holds[0][9],30000)
+ inv.files=['bad'];await inv.onchange()
+ assert.equal(checks(),'')
+ assert.throws(()=>apply(input),/headers/)
+ inv.files=[];await inv.onchange()
+ assert.equal(panel.children.length,0)
+ console.log('PASS: inline bank, loan and investment previews, replacement, ownership, invalid file and clearing • '+(monthly?'monthly':'setup'))
+}
+
+vm.runInNewContext(source+'\n'+inlineChecks.toString()+'\ninlineChecks(false).then(()=>inlineChecks(true))',{Utilities,p,console,assert},{timeout:5000}).catch(e=>{console.error(e);process.exitCode=1})
