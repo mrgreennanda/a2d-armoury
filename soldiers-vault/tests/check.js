@@ -30,6 +30,73 @@ assert.throws(()=>monthlyBuild_(old,nextMonth_(p.period),{...feb,banks:[{name:'D
 assert.equal(v.checks.some(s=>s.includes('Funding matched')),true)
 const missing={...p,banks:[{name:'Demo Bank',csv:p.banks[0].csv.replace('GRO','REIM:Demo Office')}]}
 assert.equal(previewFinance(missing).checks.some(s=>s.includes('Demo Office')),true)
+{
+
+// Interactive review on fictional data. Exercise the same client handlers and server validation.
+function simulate(input,prior,edit){
+ const nodes=[]
+ const document={createElement(tag){const n={tag,style:{},children:[],value:'',setAttribute(){},appendChild(c){this.children.push(c)},replaceChildren(){this.children=[]},remove(){}};nodes.push(n);return n}}
+ document.body=document.createElement('body')
+ const api={withFailureHandler(){return api},withSuccessHandler(f){api.cb=f;return api},personalReviewData(data){api.cb(reviewModel_(data,prior))}}
+ const payload=JSON.parse(JSON.stringify(input))
+ let ready=false
+ const render=new Function('document','google','return ('+reviewPersonal.toString()+')')(document,{script:{run:api}})
+ render(payload,!!prior.people,()=>{ready=true},e=>{throw e})
+ const find=t=>nodes.filter(n=>n.textContent===t).at(-1)
+ const button=find('Continue to validation')
+ edit(nodes,find,button)
+ assert.equal(button.disabled,false)
+ button.onclick()
+ assert.equal(ready,true)
+ return payload
+}
+const office=simulate(missing,{},(nodes,find,button)=>{
+ assert.equal(button.disabled,true)
+ for(const x of nodes.filter(n=>n.textContent==='Opening ₹ ')){x.children[0].value='0';x.children[0].oninput()}
+ find('Use expected closing').onclick()
+})
+assert.equal(parse_(office).people.at(-1).close,1500)
+assert.equal(previewFinance(office).count,10)
+const demo={...p,peopleCsv:'',people:[{type:'Receivable',name:'Demo',close:'0'}],banks:[{name:'Demo Bank',csv:[p.banks[0].csv.split('\\n')[0],'01-01-2026,Demo,20,,1980,LEND:Demo','02-01-2026,Demo,925,,1055,LEND:Demo','03-01-2026,Demo,350,,705,LEND:Demo','04-01-2026,Demo,64,,641,LEND:Demo'].join('\\n')}],loan:'',inv:'',cats:[],types:[]}
+function enter(find,label,value){const e=find(label+' ').children[0];e.value=value;e.oninput()}
+const four=simulate(demo,{},(nodes,find,button)=>{
+ enter(find,'Opening ₹','0')
+ assert.equal(button.disabled,true)
+ assert.equal(nodes.some(n=>String(n.textContent).includes('₹1,359')),true)
+ find('Use expected closing').onclick()
+})
+assert.equal(parse_(four).people[0].close,1359)
+const wrong=JSON.parse(JSON.stringify(four));wrong.people[0].close=0
+assert.throws(()=>parse_(wrong),/expected ₹1359/)
+const settled=simulate(demo,{},(nodes,find,button)=>{
+ enter(find,'Opening ₹','0');enter(find,'Adjustment ₹','-1359');assert.equal(button.disabled,true)
+ enter(find,'Reason','Cash received')
+})
+const fixed=parse_(settled),paidRows=records_(fixed,p.name),testPlan={out:{'2026-01':{}},accounts:[]}
+peoplePlan_(paidRows,{...fixed,period:p.period},testPlan)
+assert.equal(testPlan.out[p.period][17],0)
+assert.equal(testPlan.out[p.period][63],1359)
+assert.equal(testPlan.accounts[0][5].includes('Cash received'),true)
+const pendingDemo=simulate(demo,{},(nodes,find)=>{
+ const menus=nodes.filter(n=>n.tag==='select')
+ for(const m of menus){m.value='later';m.onchange()}
+ enter(find,'Opening ₹','0')
+})
+assert.equal(records_(parse_(pendingDemo),p.name).filter(pendingEntry_).length,4)
+const pay={...feb,peopleFile:'',peopleCsv:'',banks:[{name:'Demo Bank',csv:next[0]+'\\n10-02-2026,Arjun,,500,74280,RECOVER:Arjun\\n11-02-2026,Meera,200,,74080,REPAY:Meera'}]}
+const reviewed=simulate(pay,old,(nodes,find)=>{
+ for(const x of nodes.filter(n=>n.textContent==='Opening ₹ '))assert.equal(x.children[0].readOnly,true)
+ for(const x of nodes.filter(n=>n.textContent==='Use expected closing'))x.onclick()
+})
+const update=monthlyBuild_(old,nextMonth_(p.period),reviewed)
+assert.equal(update.d.out['2026-02'][17],2500)
+assert.equal(update.d.out['2026-02'][29],2800)
+assert.equal(update.pending,0)
+reviewed.recon.accounts[0].start=1
+assert.throws(()=>monthlyBuild_(old,nextMonth_(p.period),reviewed),/opening balance/)
+console.log('PASS: interactive setup, missing reimbursement, four debits, cash settlement, deferral and monthly carry')
+
+}
 const draft=parse_(missing)
 const tx=records_({...draft,loans:draft.unique},p.name)
 assert.equal(tx[3][7],'')
@@ -107,6 +174,7 @@ for(const monthly of [false,true]){
  const html=vm.runInNewContext(source+'\n'+(monthly?monthlyLine.trim()+';page':'page_()'),{},{timeout:5000})
  const script=html.split('<script>')[1].split('</script>')[0].replace('/*CONFIG*/','{}')
  new Function(script)
+ assert.equal(script.includes('reviewPersonal(payload,'+monthly),true)
  const start=script.indexOf('const reviewPrompt=')
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
  const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
