@@ -12,7 +12,7 @@ Use desktop Google Sheets. The template supplies the workbook layout. Use the Gi
 1. On desktop, open Chrome’s **⋮ → New Incognito Window** with **Ctrl + Shift + N** on Windows or Linux, or **⌘ + Shift + N** on Mac. Incognito windows share a session. If another Google account is already signed in there, finish any work and close all Incognito windows before starting again.
 2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and back it up before following step 4.
 3. [Open the template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit), check your account and choose **File → Make a copy** in your own Drive. You can also [make a private copy directly](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy). Keep the attached script. You can inspect it under **Extensions → Apps Script**.
-4. Open [the stable Code.gs](https://github.com/mrgreennanda/a2d-armoury/blob/soldiers-vault-v1.1.0/soldiers-vault/src/Code.gs) on GitHub and use **Copy raw file**. In your private workbook, open **Extensions → Apps Script**. Replace the contents of **Code.gs** and save. Keep the other project files. If you customised the script, review the differences before replacing it. Reload the workbook. Existing users can refresh their matches without repeating setup. New users should wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
+4. Open [the stable Code.gs](https://github.com/mrgreennanda/a2d-armoury/blob/soldiers-vault-v1.1.1/soldiers-vault/src/Code.gs) on GitHub and use **Copy raw file**. In your private workbook, open **Extensions → Apps Script**. Replace the contents of **Code.gs** and save. Keep the other project files. If you customised the script, review the differences before replacing it. Reload the workbook. Existing users can refresh their matches without repeating setup. New users should wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
 5. Review Google’s consent screen. Incognito does not remove Google’s authorization requirements or guarantee verification. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
 
 ### If Google asks about access
@@ -43,6 +43,15 @@ The dialog requests public releases and tagged code from GitHub in your browser.
 5. Enter personal lending and borrowing in the dialog or use the personal CSV once. Report principal still owed at month-end. Skip categories you do not have.
 6. Select **Validate & review**, reconcile the balances, confirm and save once. Use **Finance → Review bank matches** to return. In **Bank Statements** review column H (account) and I (behaviour where applicable). Check automatic suggestions too. Tick **K2** to refresh. Resolve outstanding matches before continuing. **K3** controls learning.
 7. Open **Finance → Financial goals & protection**. Correct estimated essential expenses, confirm insurance, choose reserve and FIRE targets, and allocate savings and eligible FDs. Use **Plan** for budgets. The dashboard month selector is **K2 on Dashboard**, separate from the refresh checkbox.
+
+## Check personal transfers before uploading
+
+In **Finance → CSV samples & prompts** or the setup or monthly dialog, copy the bank prompt and attach the sample plus redacted statements to ChatGPT. Use stable nicknames. The review happens in ChatGPT before upload. You can also prepare the CSV yourself.
+
+1. Check the proposed transfers by person and month. Correct individual rows, including family contributions, expenses and own transfers. A recurring UPI payment alone does not establish a loan.
+2. Confirm earlier dues for setup or provide the previous closing balances for monthly updates. Keep money owed to you separate from money you owe, even for the same person.
+3. If a closing balance differs, review repayments, cash, other accounts and waived amounts. For example, ₹1,000 lent and ₹600 recovered leave ₹400 outstanding when opening dues were zero. If you report ₹0, explain the ₹400 difference before confirming the balance.
+4. Keep the review table outside the upload. Retain every original transaction with uncertain hints blank. Use the optional personal prompt for confirmed closing balances only. Review unresolved items in the tracker before starting another month.
 
 ## Review lending, borrowing and reimbursements
 
