@@ -1,0 +1,120 @@
+name: Soldier's Vault template
+on:
+  release:
+    types: [published, released]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Test the latest stable tag without Google access
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: soldiers-vault-template
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.repository == 'mrgreennanda/a2d-armoury' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'soldiers-vault-v')))
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.stable.outputs.sha }}
+      tag: ${{ steps.stable.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check publisher syntax
+        run: |
+          python3 - <<'PY'
+          import pathlib, textwrap
+          source=pathlib.Path('.github/workflows/vault-template.yml').read_text()
+          compile(textwrap.dedent(source.rsplit("python3 - <<'PY'"+chr(10),1)[1].rsplit(chr(10),2)[0]),'publisher','exec')
+          PY
+      - id: stable
+        name: Resolve the newest published stable version on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -Ex 'soldiers-vault-v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          git checkout --detach "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Testing $tag at $sha"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check version, template guard and dialog regression tests
+        working-directory: soldiers-vault
+        env:
+          TAG: ${{ steps.stable.outputs.tag }}
+        run: |
+          set -euo pipefail
+          grep -Fx "const SV_VERSION_ = '${TAG#soldiers-vault-v}'" src/Code.gs
+          grep -Fx 'const PUBLIC_VAULT_="1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c"' src/Code.gs
+          grep -Fx '/** @OnlyCurrentDoc */' src/Code.gs
+          node tests/check.js
+  sync:
+    needs: test
+    if: github.event_name == 'release' || !inputs.verify_only
+    runs-on: ubuntu-latest
+    environment: vault-template
+    steps:
+      - name: Verify target, preserve manifest and compare saved code
+        env:
+          TAG: ${{ needs.test.outputs.tag }}
+          SHA: ${{ needs.test.outputs.sha }}
+          SCRIPT_ID: ${{ secrets.VAULT_SCRIPT_ID }}
+          CLIENT_ID: ${{ secrets.VAULT_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.VAULT_CLIENT_SECRET }}
+          REFRESH: ${{ secrets.VAULT_REFRESH_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, json, re, urllib.request, urllib.parse
+          env = os.environ
+          if not all(env.get(k) for k in ('SCRIPT_ID','CLIENT_ID','CLIENT_SECRET','REFRESH')):
+              raise SystemExit('Missing vault-template environment secrets. See the deployment guide. No changes made.')
+          def request(url, method='GET', data=None, token=None):
+              headers = {'Authorization': 'Bearer '+token} if token else {}
+              if isinstance(data,dict):
+                  headers['Content-Type'] = 'application/json'
+                  data = json.dumps(data).encode()
+              with urllib.request.urlopen(urllib.request.Request(url, data, headers, method=method), timeout=45) as r:
+                  return r.read().decode()
+          def require(test, message):
+              if not test: raise SystemExit(message)
+          require(re.fullmatch('[a-f0-9]{40}',env['SHA']), 'Invalid revision')
+          src = request('https://raw.githubusercontent.com/mrgreennanda/a2d-armoury/'+env['SHA']+'/soldiers-vault/src/Code.gs')
+          def version(s):
+              m = re.search(r"^const SV_VERSION_ = '(\d+)\.(\d+)\.(\d+)'$",s,re.M)
+              require(m, 'Missing source version')
+              return tuple(map(int,m.groups()))
+          require('soldiers-vault-v'+'.'.join(map(str,version(src))) == env['TAG'], 'Release mismatch')
+          payload = urllib.parse.urlencode(dict(client_id=env['CLIENT_ID'],client_secret=env['CLIENT_SECRET'],refresh_token=env['REFRESH'],grant_type='refresh_token')).encode()
+          token = json.loads(request('https://oauth2.googleapis.com/token','POST',payload))['access_token']
+          url = 'https://script.googleapis.com/v1/projects/'+urllib.parse.quote(env['SCRIPT_ID'],safe='')
+          def api(path='', method='GET', data=None):
+              return json.loads(request(url+path,method,data,token))
+          require(api()['parentId']=='1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c','Wrong spreadsheet')
+          def files():
+              return [{k:f[k] for k in ('name','type','source')} for f in api('/content')['files']]
+          def index(fs):
+              return {(f['name'],f['type']):f['source'] for f in fs}
+          before=files()
+          old=index(before)
+          require(('appsscript','JSON') in old and ('Code','SERVER_JS') in old,'Unexpected project structure')
+          current=old['Code','SERVER_JS']
+          if current != src:
+              require(version(current)<version(src),'Refusing downgrade or changed same-version source')
+              require(index(files())==old,'Concurrent edit detected')
+              for f in before:
+                  if (f['name'],f['type'])==('Code','SERVER_JS'): f['source']=src
+              api('/content','PUT',{'files':before})
+          require(index(files())==index(before),'Saved project differs. Inspect before sharing.')
+          print('Verified',env['TAG'],env['SHA'])
+          PY
