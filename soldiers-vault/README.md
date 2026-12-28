@@ -3,13 +3,22 @@ An A2D Armoury project for A2D Soldiers.
 
 Track cash, investments and debts in rupees from 2026 through 2030. Review spending to free up cash for three priorities in order — paying down high-interest debt, building emergency savings and insurance protection, then working toward financial independence.
 
-## Try the tracker
+## Start with a private copy
 
-[View the team template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit) · [Make a private copy](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy)
+1. Use a desktop browser profile signed in to **one Google account**. [Google’s troubleshooting guide](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts) explains why multiple sign-ins can cause problems.
+2. [Open the template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit), check your account and choose **File → Make a copy** in your own Drive. You can also [make a private copy directly](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy). Keep the attached script. You can inspect it under **Extensions → Apps Script**.
+3. Wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
+4. Review Google’s consent screen. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
+5. Try [fictional statements](samples/) first. Choose the matching statement month, upload the CSVs in the dialog, verify the balances and save. Review unmatched entries in **Bank Statements** and tick **K2** to refresh.
+6. For the next completed month, use **Finance → Monthly update** in the same copy. Keep bank nicknames consistent and check the opening balance against the previous close.
 
-The template contains the earlier bound Finance menu. Google blocked authorization in our fresh-copy test. The standalone Editor add-on in this source package is a development version. Copying the spreadsheet does not install it. No public Marketplace installation is available. If Google blocks access, stop and report the exact message without personal information.
+### If validation fails
 
-## Test the standalone version
+If you see `PERMISSION_DENIED` while reading storage, open the same copy in a separate browser profile signed in only to its owner account. Check for an existing save before retrying. If the problem persists, report the step and redacted error message. Keep real statements private. The Import tab remains available as a fallback.
+
+## Developer-only Editor add-on experiment
+
+The steps below apply only to the unpublished standalone version in [src/Code.gs](src/Code.gs). Keep the bound Finance script intact in your personal tracker.
 
 1. Make a separate test copy. Use only fictional data. In that copy, remove the old bound script from Extensions → Apps Script to prevent duplicate menus and edit triggers.
 2. Create a standalone Apps Script project called Soldier's Vault. Paste [src/Code.gs](src/Code.gs) into Code.gs and save. The code includes the dialogs, conversion prompts and matching rules.
