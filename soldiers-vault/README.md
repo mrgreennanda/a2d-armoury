@@ -114,6 +114,17 @@ Expenses, net worth and subscriptions stay accessible. Loan tools start at row 7
 
 ## Developers
 
+### Template publisher setup for maintainers
+
+New users can skip this section. The [template workflow](https://github.com/mrgreennanda/a2d-armoury/actions/workflows/vault-template.yml) tests stable Soldier’s Vault releases and syncs the newest passing target when Google access is configured. Keep drafts and prereleases for testing. Publish a stable tag on main only after reviewing the source. The workflow refuses downgrades, unexpected spreadsheet IDs and same-version changes.
+
+1. Create a GitHub environment named `vault-template` under **Settings → Environments**. Restrict deployments to main and trusted Soldier’s Vault release tags. Protect publishing access and review workflow changes before merging.
+2. Prefer a dedicated Google deployment account with editor access only to the blank template. Enable the Apps Script API in its Google Cloud project and allow Apps Script API access in [Apps Script settings](https://script.google.com/home/usersettings). See [Google’s setup instructions](https://developers.google.com/apps-script/api/how-tos/enable).
+3. Use a trusted Google OAuth client with offline access and only the `https://www.googleapis.com/auth/script.projects` scope. This permission can edit all script projects accessible to that identity. Keep tokens private and check your OAuth client’s publishing status and token expiry.
+4. In that GitHub environment, set `VAULT_SCRIPT_ID` from **Extensions → Apps Script → Project Settings** on the public template, plus `VAULT_CLIENT_ID`, `VAULT_CLIENT_SECRET` and `VAULT_REFRESH_TOKEN`. Never put credentials into a spreadsheet, source, issue or chat.
+5. Run the workflow on main with **verify_only** checked for the regression suite. Then run with it unchecked and confirm the **sync** job verifies the installed release. Matching code is left untouched. If Google denies access, fix the deployment identity and rerun. If a release is created by another Action using its default token, explicitly dispatch the publisher on main too.
+6. Until sync succeeds, use the manual release checklist. An Actions failure does not retract a published tag. The workflow updates the public template only. It never updates existing users’ copies.
+
 ### Release checklist
 
 For each stable Soldier’s Vault release, run the tests, publish a matching version tag and sync the exact tagged Code.gs to the linked blank template. Preserve the manifest, other project files, workbook and reader-only sharing. Reopen the project, compare source with the tag and make a private copy using the GitHub link. Check the copied script, Finance menu, setup and monthly previews, tabs and formulas. Record any blocked tests. A GitHub tag alone does not update the template or existing private copies.
