@@ -99,3 +99,25 @@ assert.equal(verifyVaultUpdate().includes('Verified'),true)
 assert.equal(savedTest,'')
 console.log('PASS: version ordering, backup, cancellation, tab content, formula and workbook checks')
 `,{Utilities,p,assert,console,next},{timeout:5000})
+
+// Exercise both rendered HTML pages, including their embedded prompt arrays.
+const source=read('src/Code.gs')
+const monthlyLine=source.split('
+').find(line=>line.startsWith(' const page=')&&line.includes('personalReviewPrompt_(true)'))
+for(const monthly of [false,true]){
+ const html=vm.runInNewContext(source+'
+'+(monthly?monthlyLine.trim()+';page':'page_()'),{},{timeout:5000})
+ const script=html.split('<script>')[1].split('</script>')[0].replace('/*CONFIG*/','{}')
+ new Function(script)
+ const start=script.indexOf('const reviewPrompt=')
+ const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
+ const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{}}},{timeout:1000})
+ assert.equal(formats.length,4)
+ for(const i of [0,3]){
+  assert.equal(formats[i].includes('Do not net opposite debts'),true)
+  assert.equal(formats[i].includes(monthly?'last confirmed closing principal':'before the first statement'),true)
+ }
+ assert.equal(formats[0].includes('Leave Hint blank'),true)
+ assert.equal(formats[3].includes('one row per Type and Name'),true)
+}
+console.log('PASS: setup and monthly reconciliation prompts')
