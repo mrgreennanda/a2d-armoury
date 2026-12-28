@@ -102,7 +102,8 @@ function registerPeople_(d,opt,rows){
  for(const q of d.people)if(q.link){const h=d.holds.find(x=>x[1]===q.link),key='Invest • '+h[4]+' ['+h[1]+']';fail_(!rows.some(r=>r[7]===key),'Clear matches to '+key+' before linking.');delete d.route[key]}
 }
 function onOpen(){
- SpreadsheetApp.getUi().createMenu("Finance").addItem("First-time setup","firstSetup").addItem("Monthly update","monthlyUpdate").addItem("Financial goals & protection","financialGoals").addItem("CSV samples & prompts","templates").addItem("Review bank matches","reviewBank").addItem("Refresh reports","refreshReports").addItem("Match learning","matchLearning").addSeparator().addItem('Auto-match blank rows','autoMatch').addItem('Add Receivable','addReceivable').addItem('Add Personal Borrowing','addPayable').addItem('Manage Accounts','manageAccounts').addSeparator().addItem('Add expense type','expenseType').addItem('Import broker balances','brokerCash').addToUi()
+ SpreadsheetApp.getUi().createMenu("Finance").addItem("First-time setup","firstSetup").addItem("Monthly update","monthlyUpdate").addItem("Financial goals & protection","financialGoals").addItem("CSV samples & prompts","templates").addItem("Review bank matches","reviewBank").addItem("Refresh reports","refreshReports").addItem("Match learning","matchLearning").addSeparator().addItem('Auto-match blank rows','autoMatch').addItem('Add Receivable','addReceivable').addItem('Add Personal Borrowing','addPayable').addItem('Manage Accounts','manageAccounts').addSeparator().addItem('Add expense type','expenseType').addItem('Import broker balances','brokerCash').addSeparator().addItem('Check for updates','checkVaultUpdates').addToUi()
+ svNotice_()
 }
 function firstSetup(){const b=SpreadsheetApp.getActive();if(b.getId()!==PUBLIC_VAULT_)return dialog_(false);const html=HtmlService.createHtmlOutput('<style>body{font:15px/1.55 Arial;color:#17283b;margin:16px}a{display:inline-block;padding:10px 15px;background:#1c4587;color:white;text-decoration:none;font-weight:bold}</style><b>This is the shared template.</b><p>Keep your statements private. Make a copy in your own Drive, check its sharing settings, then open Finance → First-time setup in that copy.</p><a target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/'+PUBLIC_VAULT_+'/copy">Make a private copy →</a>').setWidth(485).setHeight(210);SpreadsheetApp.getUi().showModalDialog(html,'Start in your own copy')}
 function templates(){dialog_(true)}
@@ -1015,3 +1016,147 @@ const REVIEW_PANEL_="<!doctype html><meta charset=\"utf-8\"><style>body{font:14p
 const REVIEW_CLIENT_="function vaultSideUI(m){const get=id=>document.getElementById(id),buttons=document.querySelectorAll('button');function render(x){m=x;get('status').textContent=x.pending+' pending  •  '+x.dirty+' to refresh';get('guide').textContent=x.issue?x.issue:x.pending||x.dirty?'Choose an account in H. For expenses, check I. Column K shows suggestions. Refresh after editing.':'All matches refreshed. Continue to confirm your emergency fund and FIRE goals.';get('plan').hidden=!!(x.pending||x.dirty);get('review').hidden=!x.pending;get('dash').textContent=x.pending||x.dirty?'View provisional dashboard':'View dashboard';get('msg').textContent='';buttons.forEach(b=>b.disabled=false)}buttons.forEach(b=>b.onclick=()=>{buttons.forEach(a=>a.disabled=true);get('msg').textContent='Working…';google.script.run.withFailureHandler(e=>{get('msg').textContent=e.message;buttons.forEach(a=>a.disabled=false)}).withSuccessHandler(x=>{if(x.close)google.script.host.close();else render(x)}).vaultNavigate(b.id==='review'?'filter':b.id==='all'?'showAll':b.id,m.key)});render(m)}"
 function reviewCount_(rows,key,from){let pending=0,dirty=0,learned=0,first=-1;rows.forEach((r,i)=>{if(pendingEntry_(r))pending++;else if(!['Auto','Confirmed','Learned'].includes(r[9]))dirty++;if(r[9]==='Learned')learned++;if(first<0&&(!r[7]||!['Auto','Confirmed','Learned'].includes(r[9])))first=i});return {issue:(rows.find(r=>r[9]==='Check balance'||(!r[7]&&pc_(r[6])&&r[10]))||[])[10]||'',key,period:from&&from!==key?from+' – '+key:key,total:rows.length,pending,dirty,learned,first}}
 function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements');let d=vault_(b);fail_(d&&(!key||key===d.period),'Reopen Finance → Review bank matches for the current period.');if(action==='refresh'){updateReports_({});d=vault_(b)}const a=activeBank_(s,d),m=reviewCount_(a.rows,d.period,d.monthly?'':d.from),need=m.pending+m.dirty;let filter=s.getFilter();if(action==='dashboard'){b.getSheetByName('Dashboard').activate();return {close:true}}if(action==='plan'){fail_(!need,'Refresh matches and resolve the remaining transactions first.');financialGoals();return {close:true}}const pendingOnly=need&&action!=='all'&&action!=='showAll';if(!filter)filter=s.getRange(4,1,s.getLastRow()-3,11).createFilter();else for(let j=1;j<=11;j++)if(filter.getColumnFilterCriteria(j))filter.removeColumnFilterCriteria(j);if(pendingOnly)filter.setColumnFilterCriteria(10,SpreadsheetApp.newFilterCriteria().setHiddenValues(['Auto','Confirmed','Learned']).build());s.activate();s.getRange(a.index[pendingOnly?m.first:0],8).activate();if(action==='open'||action==='review'||action==='all'){const panel=HtmlService.createHtmlOutput(REVIEW_PANEL_+'<script>('+REVIEW_CLIENT_+')('+JSON.stringify(m).replace(/</g,'\\u003c')+')</script>').setTitle('Transaction review');SpreadsheetApp.getUi().showSidebar(panel)}return m}
+
+
+// Guided updates. Keep the version marker on its own line for release checks.
+const SV_VERSION_ = '1.1.0'
+const SV_CHECKPOINT_ = 'sv.update.pending'
+function svCompare_(a,b){
+ const parts=s=>{if(!/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(s))throw Error('Invalid version');return s.split('.').map(Number)}
+ const x=parts(a),y=parts(b)
+ return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]
+}
+function svSnapshot_(book){
+ const tabs={}
+ for(const sheet of book.getSheets()){
+  const r=sheet.getDataRange(), f=r.getFormulas(), v=r.getValues()
+  let cells=0
+  const rows=v.map((row,i)=>row.map((x,j)=>{
+   if(f[i][j]){cells++;return ['formula',f[i][j]]}
+   if(x!=='')cells++
+   return x instanceof Date?['date',x.getTime()]:x
+  }))
+  const digest=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(rows),Utilities.Charset.UTF_8)
+  tabs[sheet.getSheetId()]={name:sheet.getName(),cells,hash:Utilities.base64EncodeWebSafe(digest)}
+ }
+ return tabs
+}
+function svChanges_(before,after){
+ return [...new Set([...Object.keys(before),...Object.keys(after)])]
+  .filter(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]))
+  .map(k=>(before[k]||after[k]).name)
+}
+function svPending_(){
+ const p=PropertiesService.getDocumentProperties().getProperty(SV_CHECKPOINT_)
+ return p?JSON.parse(p):null
+}
+function prepareVaultUpdate(version,backedUp){
+ return lock_(()=>{
+  const b=SpreadsheetApp.getActive()
+  if(b.getId()===PUBLIC_VAULT_||!backedUp||svCompare_(version,SV_VERSION_)<=0)throw Error('Use a private copy, confirm your backup and select a newer release.')
+  if(svPending_())throw Error('An update is already pending. Reopen Check for updates.')
+  const tabs=svSnapshot_(b)
+  const record=JSON.stringify({book:b.getId(),from:SV_VERSION_,to:version,tabs})
+  if(Utilities.newBlob(record).getBytes().length>8800)throw Error('Too many tabs for a safe checkpoint. No changes made.')
+  PropertiesService.getDocumentProperties().setProperty(SV_CHECKPOINT_,record)
+  return Object.keys(tabs).length
+ })
+}
+function verifyVaultUpdate(){
+ return lock_(()=>{
+  const p=svPending_(),b=SpreadsheetApp.getActive()
+  if(!p||p.book!==b.getId()||p.to!==SV_VERSION_)throw Error('Check that you installed the selected release in the original workbook.')
+  const changed=svChanges_(p.tabs,svSnapshot_(b))
+  if(changed.length)throw Error('Changes detected in '+changed.join(', ')+'. Pause imports and compare with your backup. Your checkpoint is still saved.')
+  const msg='Verified v'+SV_VERSION_+' • '+Object.keys(p.tabs).length+' tabs. Saved values and formulas match.'
+  PropertiesService.getDocumentProperties().deleteProperty(SV_CHECKPOINT_)
+  return msg
+ })
+}
+function cancelVaultUpdate(){
+ return lock_(()=>{
+  const p=svPending_()
+  if(!p||p.book!==SpreadsheetApp.getActive().getId()||p.from!==SV_VERSION_)throw Error('Cannot cancel after code replacement. Verify the update first.')
+  PropertiesService.getDocumentProperties().deleteProperty(SV_CHECKPOINT_)
+ })
+}
+function svNotice_(){
+ try{
+  const p=svPending_()
+  if(p)SpreadsheetApp.getActive().toast('Finance → Check for updates to '+(p.to===SV_VERSION_?'verify':'resume')+' your update.','Soldier’s Vault',15)
+ }catch(e){/* Keep the menu available in restricted sessions. */}
+}
+function checkVaultUpdates(){
+ const p=svPending_()
+ const model={version:SV_VERSION_,target:p?p.to:'',from:p?p.from:''}
+ const html=`<!doctype html><meta charset="utf-8"><style>
+ body{font:14px/1.5 Arial;color:#17283b;margin:16px}h3,button{background:#204880;color:white;padding:10px;border:0;font-weight:bold}
+ button{cursor:pointer;margin:6px 6px 6px 0}button:disabled{opacity:.5}#status{padding:12px;background:#e6f1ff;font-weight:bold}
+ #notes{white-space:pre-wrap;max-height:110px;overflow:auto}label{display:block;margin:10px 0}a{color:#204880}textarea{width:96%}
+ </style><h3>Soldier’s Vault &nbsp; / &nbsp; Installed v${SV_VERSION_}</h3>
+ <div id="status" role="status">Checking GitHub…</div><p id="notes"></p>
+ <div id="actions"></div><p><a id="release" href="https://github.com/mrgreennanda/a2d-armoury/releases" target="_blank" rel="noopener noreferrer">View releases on GitHub</a></p>
+ <small>Only public release information and code are requested from GitHub. Your accounts and statements stay in this workbook. A checkpoint compares cell contents and formulas. Keep your backup for charts, formatting and custom scripts.</small>
+ <script>(${svClient_.toString()})(${JSON.stringify(model)},${svCompare_.toString()})</script>`
+ SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(590).setHeight(535),'Check for updates')
+}
+function svClient_(m,compare){
+ const id=x=>document.getElementById(x),actions=id('actions'),status=x=>id('status').textContent=x
+ const base='mrgreennanda/a2d-armoury',prefix='soldiers-vault-v'
+ const fail=e=>{status(e.message||String(e));actions.querySelectorAll('button').forEach(b=>b.disabled=false)}
+ const button=(name,fn)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>{b.disabled=true;fn(b)};actions.appendChild(b)}
+ const rpc=ok=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail)
+ const done=msg=>{actions.replaceChildren();status(msg);id('notes').textContent='';button('Close',()=>google.script.host.close())}
+ const get=async url=>{
+  const c=new AbortController(),timer=setTimeout(()=>c.abort(),15000)
+  try{
+   const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:c.signal})
+   if(!r.ok)throw Error('GitHub returned '+r.status+'. Retry later or view releases below.')
+   return await r.text()
+  }finally{clearTimeout(timer)}
+ }
+ async function run(){
+  if(m.target&&m.from!==m.version){
+   status('Checking saved values and formulas against your backup checkpoint…')
+   button('Retry verification',()=>rpc(done).verifyVaultUpdate())
+   actions.firstChild.disabled=true
+   rpc(done).verifyVaultUpdate()
+   return
+  }
+  if(m.target)button('Cancel pending update',()=>{if(confirm('Clear the checkpoint? Only cancel if you have not replaced the code.'))rpc(()=>done('Update cancelled.')).cancelVaultUpdate();else actions.firstChild.disabled=false})
+  const list=JSON.parse(await get('https://api.github.com/repos/'+base+'/releases?per_page=100'))
+  const releases=list.filter(r=>!r.draft&&!r.prerelease&&/^soldiers-vault-v\d+\.\d+\.\d+$/.test(r.tag_name))
+   .map(r=>({v:r.tag_name.slice(prefix.length),notes:r.body})).sort((a,b)=>compare(b.v,a.v))
+  const best=m.target?releases.find(r=>r.v===m.target):releases[0]
+  if(!best)throw Error('No matching stable release found. Check the release list below.')
+  const tag=prefix+best.v
+  id('release').href='https://github.com/'+base+'/releases/tag/'+tag
+  id('notes').textContent=best.notes||''
+  const diff=compare(best.v,m.version)
+  if(diff<=0){status(diff===0?'You are up to date.':'Installed version is ahead of the stable release.');return}
+  status('Available v'+best.v+' • Review the release before replacing code.')
+  const raw='https://raw.githubusercontent.com/'+base+'/'+tag+'/soldiers-vault/src/Code.gs'
+  const code=await get(raw)
+  if(!code.startsWith('/** @OnlyCurrentDoc */')||!code.includes("const SV_VERSION_ = '"+best.v+"'\n")||!code.includes('function verifyVaultUpdate()'))throw Error('Release file does not match. No code installed.')
+  function ready(n){
+   actions.replaceChildren()
+   status((n?n+' tabs checked. ':'Checkpoint saved. ')+'Do not edit transactions until verification finishes.')
+   id('notes').textContent='Copy the code. In Extensions → Apps Script replace only Code.gs and save. Reload Sheets, then open Finance → Check for updates to verify. Keep other files. Review any local customisations first.'
+   button('Copy updated code',async b=>{
+    const area=document.createElement('textarea');area.readOnly=true;area.value=code;actions.appendChild(area);area.select()
+    try{if(!document.execCommand('copy'))throw Error();area.remove();b.textContent='Copied'}catch(e){status('Code selected. Press Ctrl+C or ⌘C.')}
+    b.disabled=false
+   })
+   const a=document.createElement('a');a.href=raw;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Inspect code';actions.appendChild(a)
+  }
+  if(m.target)return ready()
+  const label=document.createElement('label'),backup=document.createElement('input')
+  backup.type='checkbox';label.append(backup,' I saved a separate private backup using File → Make a copy before opening this dialog.');actions.appendChild(label)
+  button('Prepare update',b=>{
+   if(!backup.checked){status('Close this dialog, make a backup and return here.');b.disabled=false;return}
+   status('Recording a read-only comparison of your workbook…')
+   rpc(ready).prepareVaultUpdate(best.v,true)
+  })
+ }
+ run().catch(e=>fail(Error('Check unavailable. '+e.message)))
+}
