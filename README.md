@@ -10,7 +10,9 @@ Start with one question each month. **How much money is left after bills and loa
 
 [Setup guide](soldiers-vault/README.md) · [Source code](soldiers-vault/src/Code.gs) · [Fictional CSVs](soldiers-vault/samples/) · [Local tests](soldiers-vault/tests/check.js)
 
-**Pilot status** — The Editor add-on is in testing. A copied Google Sheet may encounter a Google authorization block. Use the fictional examples first.
+**[Make your private copy](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy)** · [First-time setup and two-month example](soldiers-vault/README.md)
+
+The Google Sheet includes the Finance menu. No add-on installation or code paste is needed. Use a single signed-in account. If Google blocks the dialogs, the Import tab offers a spreadsheet-based alternative. Use the fictional examples first.
 
 ## Contribute
 
