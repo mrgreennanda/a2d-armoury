@@ -102,16 +102,14 @@ console.log('PASS: version ordering, backup, cancellation, tab content, formula 
 
 // Exercise both rendered HTML pages, including their embedded prompt arrays.
 const source=read('src/Code.gs')
-const monthlyLine=source.split('
-').find(line=>line.startsWith(' const page=')&&line.includes('personalReviewPrompt_(true)'))
+const monthlyLine=source.split('\n').find(line=>line.startsWith(' const page=')&&line.includes('personalReviewPrompt_(true)'))
 for(const monthly of [false,true]){
- const html=vm.runInNewContext(source+'
-'+(monthly?monthlyLine.trim()+';page':'page_()'),{},{timeout:5000})
+ const html=vm.runInNewContext(source+'\n'+(monthly?monthlyLine.trim()+';page':'page_()'),{},{timeout:5000})
  const script=html.split('<script>')[1].split('</script>')[0].replace('/*CONFIG*/','{}')
  new Function(script)
  const start=script.indexOf('const reviewPrompt=')
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
- const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{}}},{timeout:1000})
+ const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
  assert.equal(formats.length,4)
  for(const i of [0,3]){
   assert.equal(formats[i].includes('Do not net opposite debts'),true)
