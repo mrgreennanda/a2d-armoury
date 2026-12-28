@@ -5,14 +5,14 @@ Track cash, investments and debts in rupees from 2026 through 2030. Review spend
 
 **[Make a private copy](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy)** · [View the blank template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit) · [Fictional statements](samples/) · [Apps Script](src/Code.gs)
 
-Use desktop Google Sheets. The attached script comes with your copy. You do not need GitHub, a Marketplace add-on, a Cloud project or a deployment. Keep your copy restricted to yourself, including its parent folder. Share this guide or the blank template only. Hidden tabs contain financial data.
+Use desktop Google Sheets. The template supplies the workbook layout. Use the GitHub source in step 4 for the latest fixes. Keep your copy restricted to yourself, including its parent folder. Share this guide or the blank template only. Hidden tabs contain financial data.
 
 ## Start with one Google account
 
 1. On desktop, open Chrome’s **⋮ → New Incognito Window** with **Ctrl + Shift + N** on Windows or Linux, or **⌘ + Shift + N** on Mac. Incognito windows share a session. If another Google account is already signed in there, finish any work and close all Incognito windows before starting again.
-2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and skip directly to the Finance menu.
+2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and back it up before following step 4.
 3. [Open the template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit), check your account and choose **File → Make a copy** in your own Drive. You can also [make a private copy directly](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy). Keep the attached script. You can inspect it under **Extensions → Apps Script**.
-4. Wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
+4. Open [Code.gs](src/Code.gs) on GitHub and use **Copy raw file**. In your private workbook, open **Extensions → Apps Script**. Replace the contents of **Code.gs** and save. Keep the other project files. If you customised the script, review the differences before replacing it. Reload the workbook. Existing users can refresh their matches without repeating setup. New users should wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
 5. Review Google’s consent screen. Incognito does not remove Google’s authorization requirements or guarantee verification. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
 
 If Google blocks the dialog, use the **Import** steps below. Never lower account protections. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
@@ -26,6 +26,15 @@ If Google blocks the dialog, use the **Import** steps below. Never lower account
 5. Enter personal lending and borrowing in the dialog or use the personal CSV once. Report principal still owed at month-end. Skip categories you do not have.
 6. Select **Validate & review**, reconcile the balances, confirm and save once. Use **Finance → Review bank matches** to return. In **Bank Statements** review column H (account) and I (behaviour where applicable). Check automatic suggestions too. Tick **K2** to refresh. Resolve outstanding matches before continuing. **K3** controls learning.
 7. Open **Finance → Financial goals & protection**. Correct estimated essential expenses, confirm insurance, choose reserve and FIRE targets, and allocate savings and eligible FDs. Use **Plan** for budgets. The dashboard month selector is **K2 on Dashboard**, separate from the refresh checkbox.
+
+## Review lending, borrowing and reimbursements
+
+In **Bank Statements**, check the status in **J** and the next step in **K**.
+
+- **Review** means a match needs attention. If a hint such as `REIM:Demo Office` names an unknown account, the import can continue. Add the account in **Finance → Manage Accounts** or choose the right account in **H**.
+- **Check balance** keeps your matches and shows the discrepancy in **K**. For example, if you lent ₹1,000 with no previous balance and entered ₹0 outstanding, check for a missing repayment or an incorrect match. If the full ₹1,000 is still owed, correct the closing principal in **Manage Accounts**. Record interest separately.
+
+Tick **K2** after corrections. You can refresh provisional reports while reviewing. Resolve outstanding checks before importing the next month.
 
 ## Monthly update
 
