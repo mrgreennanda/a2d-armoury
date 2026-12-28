@@ -3,39 +3,71 @@ An A2D Armoury project for A2D Soldiers.
 
 Track cash, investments and debts in rupees from 2026 through 2030. Review spending to free up cash for three priorities in order — paying down high-interest debt, building emergency savings and insurance protection, then working toward financial independence.
 
-## Set up in Chrome Incognito
+**[Make a private copy](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy)** · [View the blank template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit) · [Fictional statements](samples/) · [Apps Script](src/Code.gs)
 
-Use one Google account for both **First-time setup** and **Monthly update**. Both dialogs passed our test in Incognito after validation failed in a browser session with several accounts signed in. A dedicated single-account browser profile is another option. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
+Use desktop Google Sheets. The attached script comes with your copy. You do not need GitHub, a Marketplace add-on, a Cloud project or a deployment. Keep your copy restricted to yourself, including its parent folder. Share this guide or the blank template only. Hidden tabs contain financial data.
+
+## Start with one Google account
 
 1. On desktop, open Chrome’s **⋮ → New Incognito Window** with **Ctrl + Shift + N** on Windows or Linux, or **⌘ + Shift + N** on Mac. Incognito windows share a session. If another Google account is already signed in there, finish any work and close all Incognito windows before starting again.
 2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and skip directly to the Finance menu.
 3. [Open the template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit), check your account and choose **File → Make a copy** in your own Drive. You can also [make a private copy directly](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy). Keep the attached script. You can inspect it under **Extensions → Apps Script**.
 4. Wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
 5. Review Google’s consent screen. Incognito does not remove Google’s authorization requirements or guarantee verification. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
-6. Try [fictional statements](samples/) first. Choose the matching statement month, upload the CSVs in the dialog, verify the balances and save. Review unmatched entries in **Bank Statements** and tick **K2** to refresh.
 
-### Monthly update in Incognito
+If Google blocks the dialog, use the **Import** steps below. Never lower account protections. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
 
-1. Open a fresh Incognito session as above and sign in only to the account that owns your copy. If that session is still open, keep using it.
-2. Open **your existing tracker** from Drive and choose **Finance → Monthly update**. Check that the dialog shows the next completed month and the same bank nicknames.
-3. Upload the new statements and select **Validate & review**. Check that each opening balance matches the previous closing balance. Confirm the totals, save and review any pending matches. Verify that the dashboard shows the new month and the year sheet retains the previous month.
+## First-time setup
 
-### If validation fails
+1. For a practice run, use a separate copy and the January example below. For real data, start with another blank copy. Choose **Finance → First-time setup**. Pick the last completed month, January 2026 onwards or a custom completed period. One month is enough to start.
+2. Choose **Family Leader** if you manage the household or live independently. Choose **Family Member** if you contribute to someone else's household. Enter the requested household and insurance details.
+3. Download the samples from the dialog or **Finance → CSV samples & prompts**. Keep the exact headers and use dates in DD-MM-YYYY format, loan months in MM-YYYY and plain INR numbers without grouping commas. Keep IDs and nicknames stable. Do not upload passwords, PAN, Aadhaar or complete account numbers. Conversion prompts are optional. A third-party service receives whatever you give it. Redact first and check every total and estimate.
+4. Add one complete bank CSV per bank account. Preserve transaction remarks. Hints are optional. For active loans include month-end balances and principal, interest and extra payments. For investments combine each broker's period funds statement and month-end holdings into the investment CSV. Include one closing cash row per broker per month, even when zero. Net broker funding is transfers in less withdrawals. A broker deposit is not a stock purchase.
+5. Enter personal lending and borrowing in the dialog or use the personal CSV once. Report principal still owed at month-end. Skip categories you do not have.
+6. Select **Validate & review**, reconcile the balances, confirm and save once. Use **Finance → Review bank matches** to return. In **Bank Statements** review column H (account) and I (behaviour where applicable). Check automatic suggestions too. Tick **K2** to refresh. Resolve outstanding matches before continuing. **K3** controls learning.
+7. Open **Finance → Financial goals & protection**. Correct estimated essential expenses, confirm insurance, choose reserve and FIRE targets, and allocate savings and eligible FDs. Use **Plan** for budgets. The dashboard month selector is **K2 on Dashboard**, separate from the refresh checkbox.
 
-If you see `PERMISSION_DENIED` while reading storage, reopen the same copy in a fresh Incognito session signed in only to its owner account. Check for an existing save before retrying. If the problem persists, report the step and redacted error message. Keep real statements private. The Import tab remains available as a fallback.
+## Monthly update
 
-## Developer-only Editor add-on experiment
+Open the **same private copy** and select **Finance → Monthly update**. Import the next completed month in sequence. Check each opening balance against the previous close. Confirm idle accounts, update holdings and review any estimated loan figures against lender statements. Validate, save once, review matches and refresh. Check both months using the dashboard selector. If interrupted, check the last saved month and statement rows before retrying.
 
-The steps below apply only to the unpublished standalone version in [src/Code.gs](src/Code.gs). Keep the bound Finance script intact in your personal tracker.
+## If the dialog is blocked
 
-1. Make a separate test copy. Use only fictional data. In that copy, remove the old bound script from Extensions → Apps Script to prevent duplicate menus and edit triggers.
-2. Create a standalone Apps Script project called Soldier's Vault. Paste [src/Code.gs](src/Code.gs) into Code.gs and save. The code includes the dialogs, conversion prompts and matching rules.
-3. Follow [Google's Editor add-on test guide](https://developers.google.com/workspace/add-ons/how-tos/testing-editor-addons). In Deploy → Test deployments, choose Editor add-on, Latest code and Enabled in current document. Select the test spreadsheet, save and execute. Use the generated test link. The project's OAuth audience must allow the tester.
-4. Open Extensions → Soldier's Vault → First-time setup. Select January 2026, Family Leader, salary, one bank and one home loan. Use the four files in [samples](samples/). Select Mutual Funds and Uninvested Money/Broker Balance. Enable both personal balance options and use the personal CSV once.
-5. Verify 10 transactions, ₹49,040 closing bank balance, ₹3,000 broker cash, ₹3,000 receivable and ₹3,000 personal borrowing. The ₹5,000 SIP is a direct investment. The sample assumes no new broker funding.
-6. Check matches in Bank Statements columns H and I. Review suggestions before confirming. Tick K2 to refresh and finish matching before opening Monthly update.
+Use **Import** in your copy if spreadsheet scripts are allowed. Enter your name in B3, role in D3 and bank nickname in F3. Paste each CSV including its header below the previous one from A10 as values. One CSV line per row in column A or separate columns work. For several banks add a BANK:Nickname row before each bank header. Avoid formulas. Tick **B5** for Preview, wait for the summary in A7, check it, then tick **D5** to save. Watch A7 for success or an error. Match transactions and refresh as above. Repeat with the next month. This path still needs the bound edit trigger. If your administrator disables scripts, contact them.
 
-## Development
+## Practice with fictional data
+
+Use a separate test copy. Download the raw [bank](samples/bank.csv), [loan](samples/loan.csv), [investment](samples/investments.csv) and [personal](samples/personal.csv) files. For **January 2026** use Demo, Family Leader, salary, one account called Demo Bank, one home loan and Mutual Funds. Include both personal balance types. The SIP is direct. Broker funding is zero. Expect 10 transactions, ₹49,040 bank cash, ₹3,000 broker cash, ₹17,93,240 home principal, ₹3,000 owed to you and ₹3,000 owed by you.
+
+For **February 2026**, paste this entire block as values into Import A10 in the same copy. Alternatively save the four sections as separate CSVs and use Monthly update.
+
+~~~csv
+Date,Transaction Remarks,Debit,Credit,Balance,Hint
+01-02-2026,NEFT Salary,,50000,99040,SAL
+05-02-2026,ECS Home,18760,,80280,EMI:HOME
+07-02-2026,Index fund SIP,5000,,75280,INV:MF
+09-02-2026,DMART,1500,,73780,GRO
+Month,Loan ID,Loan Name,Loan Type,Lender,Start Date,Original Principal,Opening Principal,Interest Rate,EMI Paid,Principal Paid,Interest Paid,Prepayment,Other Charges,Closing Principal,Remaining Tenure
+02-2026,HOME01,Home loan,Home loan,HDFC,05-01-2024,2000000,1793240,8,18760,6805.07,11954.93,0,0,1786434.93,152
+Valuation Date,Asset ID,Asset Category,Account Name,Holding Name,Instrument ID,Quantity,Unit,Invested Cost,Current Value,Ownership Percentage,Linked Loan ID,Net Broker Funding
+28-02-2026,MF01,Mutual Funds,Groww,Index fund,,165,Units,55000,61000,100,,
+28-02-2026,CASH01,Uninvested Money/Broker Balance,Groww,Broker cash,,,,,3000,100,,0
+Balance Date,Type,Name,Closing Balance
+28-02-2026,Receivable,Arjun,3000
+28-02-2026,Payable,Meera,3000
+~~~
+
+Expect four new transactions, ₹73,780 bank cash, ₹17,86,434.93 home principal, ₹61,000 mutual funds and ₹3,000 broker cash. January should still be selectable. Both months were tested via the Import tab. Google consent for dialogs depends on your account.
+
+## How the dashboard chooses a priority
+
+The selected month's balances drive the focus. A positive tracked debt with no income, debt of at least three months of income, EMIs of at least 25% of income or a qualifying high-interest loan puts repayment first. Otherwise the focus is emergency savings and insurance until the reserve target is met, health is covered and term cover is confirmed or marked not needed. FIRE follows. These are display rules. Check incomplete matches and refine goals yourself.
+
+Expenses, net worth and subscriptions stay accessible. Loan tools start at row 71. Try a one-time amount in L73 and an expected CAGR in A85. Both strategies use the same time horizon. Projections are illustrative and exclude taxes and fees. The subscription calculator does not cancel services.
+
+## Developers
+
+The linked sheet contains the layout, formulas and charts. Code.gs alone does not build a workbook. Existing copies do not automatically receive template or GitHub changes. Back up your copy before migrating. Never post private statements or spreadsheet links in issues.
 
 Run `node tests/check.js` from this directory with Node.js 22 or newer. This local check exercises the CSV parser and financial validation with simulated Apps Script utilities. It does not exercise OAuth or the Google Sheets UI.
 
