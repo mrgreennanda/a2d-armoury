@@ -15,7 +15,14 @@ Use desktop Google Sheets. The template supplies the workbook layout. Use the Gi
 4. Open [the stable Code.gs](https://github.com/mrgreennanda/a2d-armoury/blob/soldiers-vault-v1.1.0/soldiers-vault/src/Code.gs) on GitHub and use **Copy raw file**. In your private workbook, open **Extensions → Apps Script**. Replace the contents of **Code.gs** and save. Keep the other project files. If you customised the script, review the differences before replacing it. Reload the workbook. Existing users can refresh their matches without repeating setup. New users should wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
 5. Review Google’s consent screen. Incognito does not remove Google’s authorization requirements or guarantee verification. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
 
-If Google blocks the dialog, use the **Import** steps below. Never lower account protections. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
+### If Google asks about access
+
+- **Wrong account or a sign-in loop.** Open the same private copy in a single-account Incognito session. Check the profile icon in Sheets. You do not need to import your data again.
+- **Google hasn’t verified this app.** A copied project can show the owner of your copy as its developer. Check that identity and review the code against the stable release. The script uses `@OnlyCurrentDoc` and shows dialogs in Sheets. Stop if you see requests for Gmail, access to all Drive files, or permissions to edit other script projects. If you are unsure, choose **Back to safety**. Incognito cannot verify an app.
+- **This app is blocked.** Stop. Never disable Google protections. A managed account may require help from its administrator. If dialogs are blocked, the **Import** steps below can still work for statements. They do not authorize guided updates. For code-only updates, follow step 4 on a backed-up private copy, then compare your records manually. Do not rerun setup.
+- **Check unavailable** after the dialog opens means release lookup failed. Close it and retry on a reliable connection. If you already prepared an update, return to the same workbook and use the saved checkpoint. Never install code from an unknown source.
+
+[Google’s OAuth verification guidance](https://developers.google.com/apps-script/guides/client-verification). Never lower account protections. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
 
 ## Guided updates
 
