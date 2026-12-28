@@ -5,21 +5,21 @@ Track cash, investments and debts in rupees from 2026 through 2030. Review spend
 
 **[Make a private copy](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy)** · [View the blank template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit) · [Fictional statements](samples/) · [Apps Script](src/Code.gs)
 
-Use desktop Google Sheets. The template supplies the workbook layout. Use the GitHub source in step 4 for the latest fixes. Keep your copy restricted to yourself, including its parent folder. Share this guide or the blank template only. Hidden tabs contain financial data.
+Use desktop Google Sheets. New copies include the tracker script. No manual code installation is needed for a fresh copy. Keep your copy restricted to yourself, including its parent folder. Share this guide or the blank template only. Hidden tabs contain financial data.
 
 ## Start with one Google account
 
 1. On desktop, open Chrome’s **⋮ → New Incognito Window** with **Ctrl + Shift + N** on Windows or Linux, or **⌘ + Shift + N** on Mac. Incognito windows share a session. If another Google account is already signed in there, finish any work and close all Incognito windows before starting again.
-2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and back it up before following step 4.
+2. In Incognito, sign in only to the Google account that will own the tracker. Copy the template link into that same window. **Already have a copy?** Open it from Drive and follow [Guided updates](#guided-updates).
 3. [Open the template](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/edit), check your account and choose **File → Make a copy** in your own Drive. You can also [make a private copy directly](https://docs.google.com/spreadsheets/d/1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c/copy). Keep the attached script. You can inspect it under **Extensions → Apps Script**.
-4. Open [the stable Code.gs](https://github.com/mrgreennanda/a2d-armoury/blob/soldiers-vault-v1.2.1/soldiers-vault/src/Code.gs) on GitHub and use **Copy raw file**. In your private workbook, open **Extensions → Apps Script**. Replace the contents of **Code.gs** and save. Keep the other project files. If you customised the script, review the differences before replacing it. Reload the workbook. Existing users can refresh their matches without repeating setup. New users should wait for **Finance → First-time setup**. Reload your copy once if the menu is missing. This route needs no Marketplace installation or access to our development project.
+4. Wait for **Finance** in your new copy. Reload once if needed. Choose **Finance → First-time setup**. To compare the installed version with the latest release, choose **Finance → Check for updates**. If that command is missing after reloading, see [Older copies](#older-copies).
 5. Review Google’s consent screen. Incognito does not remove Google’s authorization requirements or guarantee verification. Your copied script may appear as **India Net Worth Tracker**. Check the developer account, code and permissions for spreadsheets where installed and dialog content. If Google blocks access or you see an unfamiliar account or unexpected permissions, stop. Never share credentials or sign-in links.
 
 ### If Google asks about access
 
 - **Wrong account or a sign-in loop.** Open the same private copy in a single-account Incognito session. Check the profile icon in Sheets. You do not need to import your data again.
 - **Google hasn’t verified this app.** A copied project can show the owner of your copy as its developer. Check that identity and review the code against the stable release. The script uses `@OnlyCurrentDoc` and shows dialogs in Sheets. Stop if you see requests for Gmail, access to all Drive files, or permissions to edit other script projects. If you are unsure, choose **Back to safety**. Incognito cannot verify an app.
-- **This app is blocked.** Stop. Never disable Google protections. A managed account may require help from its administrator. If dialogs are blocked, the **Import** steps below can still work for statements. They do not authorize guided updates. For code-only updates, follow step 4 on a backed-up private copy, then compare your records manually. Do not rerun setup.
+- **This app is blocked.** Stop. Never disable Google protections. A managed account may require help from its administrator. If dialogs are blocked, the **Import** steps below can still work for statements. They do not authorize guided updates. For code-only updates, follow [Older copies](#older-copies) on a backed-up private copy, then compare your records manually. Do not rerun setup.
 - **Check unavailable** after the dialog opens means release lookup failed. Close it and retry on a reliable connection. If you already prepared an update, return to the same workbook and use the saved checkpoint. Never install code from an unknown source.
 
 [Google’s OAuth verification guidance](https://developers.google.com/apps-script/guides/client-verification). Never lower account protections. [Google explains the multi-login limitation](https://developers.google.com/apps-script/guides/support/troubleshooting#issues_with_multiple_google_accounts).
@@ -28,11 +28,15 @@ Use desktop Google Sheets. The template supplies the workbook layout. Use the Gi
 
 **Already have data?** Stay in your existing private workbook. Make a restricted backup with **File → Make a copy**. Keep the original and backup clearly labelled. Pause edits and imports during the update.
 
-- **No Check for updates menu yet?** Install the stable script once using step 4 above. Older scripts cannot take a checkpoint. Compare your balances and saved matches against your backup after this first install. Skip first-time setup.
+- **No Check for updates menu yet?** Follow [Older copies](#older-copies) once. Older scripts cannot take a checkpoint. Compare your balances and saved matches against your backup after this first install. Skip first-time setup.
 - **Already on v1.1.0 or later?** Open **Finance → Check for updates**. Review the version and release notes. Confirm your backup, then choose **Prepare update**. The tracker saves a comparison for every tab. Choose **Copy updated code**, close the dialog and replace only Code.gs in **Extensions → Apps Script**. Save and reload the original workbook.
 - Open **Finance → Check for updates** again. Wait for verification before entering data. If interrupted, reopen the same menu to resume. Cancel only before replacing the code. If any tab differs, stop and compare it with your backup. Correct unintended changes and retry verification. Keep both copies until you are satisfied.
 
 The dialog requests public releases and tagged code from GitHub in your browser. No statements or account information are sent. If GitHub is unavailable, try later or [inspect published releases](https://github.com/mrgreennanda/a2d-armoury/releases). Updates are manual and code-only. The comparison covers saved values and formulas, excluding calculated results in formula cells, charts, formatting and local script edits. Preserve any custom code separately.
+
+### Older copies
+
+If your workbook predates guided updates, make a private backup first. From the [stable Soldier’s Vault releases](https://github.com/mrgreennanda/a2d-armoury/releases), open the latest stable Soldier’s Vault tag, then **soldiers-vault → src → Code.gs → Copy raw file**. In your private workbook open **Extensions → Apps Script**, review any local customisations, replace only **Code.gs**, save and reload Sheets. Compare your records with the backup. Keep existing data and skip setup if you already imported statements.
 
 ## First-time setup
 
@@ -109,6 +113,10 @@ The selected month's balances drive the focus. A positive tracked debt with no i
 Expenses, net worth and subscriptions stay accessible. Loan tools start at row 71. Try a one-time amount in L73 and an expected CAGR in A85. Both strategies use the same time horizon. Projections are illustrative and exclude taxes and fees. The subscription calculator does not cancel services.
 
 ## Developers
+
+### Release checklist
+
+For each stable Soldier’s Vault release, run the tests, publish a matching version tag and sync the exact tagged Code.gs to the linked blank template. Preserve the manifest, other project files, workbook and reader-only sharing. Reopen the project, compare source with the tag and make a private copy using the GitHub link. Check the copied script, Finance menu, setup and monthly previews, tabs and formulas. Record any blocked tests. A GitHub tag alone does not update the template or existing private copies.
 
 The linked sheet contains the layout, formulas and charts. Code.gs alone does not build a workbook. Existing copies do not automatically receive template or GitHub changes. Back up your copy before migrating. Never post private statements or spreadsheet links in issues.
 
