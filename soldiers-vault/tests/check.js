@@ -62,4 +62,40 @@ assert.equal(over.rows[2][10].includes('2000.00'),true)
 assert.equal(over.d.people.find(a=>a.name==='Meera').close,3000)
 console.log('PASS: pending hints, additions, closing corrections, settlement and excess repayment')
 console.log('PASS: January setup, broker cash, February update and opening balance guard')
+
+// Guided update checks use fictional workbooks. No Google or GitHub credentials.
+assert.equal(svCompare_('1.10.0','1.9.9')>0,true)
+assert.equal(svCompare_('1.1.0','1.1.0'),0)
+assert.throws(()=>svCompare_('1.1.0-rc','1.0.0'),/Invalid/)
+const bookTest={id:'test',getId(){return this.id},getSheets(){return [tabTest]}}
+let amtTest=100,formulaTest='=B2',savedTest='',resultTest=1
+const tabTest={getName:()=>'Demo',getSheetId:()=>42,getDataRange:()=>({
+ getFormulas:()=>[['',formulaTest]],getValues:()=>[[amtTest,resultTest]]
+})}
+const SpreadsheetApp={getActive:()=>bookTest,flush:()=>{}}
+const LockService={getDocumentLock:()=>({waitLock(){},releaseLock(){}})}
+const PropertiesService={getDocumentProperties:()=>({getProperty:()=>savedTest,setProperty:(k,s)=>savedTest=s,deleteProperty:()=>savedTest=''})}
+Object.assign(Utilities,{DigestAlgorithm:{},Charset:{},computeDigest:(a,b)=>b,base64EncodeWebSafe:x=>x,newBlob:x=>({getBytes:()=>x})})
+assert.throws(()=>prepareVaultUpdate('2.0.0',false),/backup/)
+assert.throws(()=>prepareVaultUpdate(SV_VERSION_,true),/newer/)
+assert.equal(prepareVaultUpdate('99.0.0',true),1)
+assert.throws(()=>prepareVaultUpdate('99.0.0',true),/pending/)
+assert.throws(()=>verifyVaultUpdate(),/selected release/)
+cancelVaultUpdate()
+assert.equal(savedTest,'')
+prepareVaultUpdate('99.0.0',true)
+savedTest=JSON.stringify({...svPending_(),from:'1.0.0',to:SV_VERSION_})
+amtTest=101
+assert.throws(()=>verifyVaultUpdate(),/Demo/)
+amtTest=100
+formulaTest='=B3'
+assert.throws(()=>verifyVaultUpdate(),/Demo/)
+formulaTest='=B2'
+bookTest.id='other'
+assert.throws(()=>verifyVaultUpdate(),/original/)
+bookTest.id='test'
+resultTest=2
+assert.equal(verifyVaultUpdate().includes('Verified'),true)
+assert.equal(savedTest,'')
+console.log('PASS: version ordering, backup, cancellation, tab content, formula and workbook checks')
 `,{Utilities,p,assert,console,next},{timeout:5000})
