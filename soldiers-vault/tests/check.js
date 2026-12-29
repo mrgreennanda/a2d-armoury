@@ -13,6 +13,15 @@ assert.equal(v.count,10)
 assert.equal(v.debt,1796240)
 assert.equal(v.assets,2)
 const parsed=parse_(p)
+const gold={cat:'Gold/Silver',id:'MAN_g',name:'Chain',metal:'Gold',bought:'2026-01',cost:'',grams:10,purity:916,share:50,prices:{'2026-01':10000,'2026-02':11000}}
+const silver={...gold,id:'MAN_s',name:'Cup',metal:'Silver',grams:100,purity:925,share:100,prices:{'2026-01':100,'2026-02':110}}
+const metals={...p,manualAssets:[gold,silver]}
+const assets=parse_(metals)
+assert.deepEqual(assets.holds.slice(-2).map(r=>r[9]),[45800,9250])
+assert.equal(tangibleValue_('Vehicles',100000,'2025-01','2026-01',10),90000)
+assert.equal(tangibleValue_('Properties',100000,'2025-01','2026-01',5),105000)
+assert.throws(()=>parse_({...p,manualAssets:[gold,gold]}),/unique/)
+assert.throws(()=>parse_({...p,manualAssets:[{...gold,purity:1001}]}),/purity/)
 assert.equal(parsed.banks.at(-1)[5],49040)
 assert.equal(parsed.people.length,2)
 assert.throws(()=>parse_({...p,banks:[{name:'Demo Bank',csv:p.banks[0].csv.replace('56240','56241')}]}),/balance mismatch/)
@@ -20,6 +29,10 @@ const jan=records_({...parsed,loans:parsed.unique},p.name)
 assert.equal(jan.filter(r=>!r[7]).length,0)
 const old={name:p.name,role:p.role,count:jan.length,out:project_(jan,parsed.loans,parsed.holds,parsed.route).out,...setupRange_(p,parsed,jan)}
 const feb={period:'2026-02',banks:[{name:'Demo Bank',csv:next[0]}],loan:next[1],inv:next[2],peopleFile:next[3],peopleCsv:next[3]}
+const metalOld={...old,holds:assets.holds,manualAssets:assets.manualAssets}
+const metalNext=monthlyBuild_(metalOld,nextMonth_(p.period),{...feb,manualAssets:metals.manualAssets})
+assert.deepEqual(metalNext.d.holds.slice(-2).map(r=>r[9]),[50380,10175])
+console.log('PASS: asset rates, metals, ownership, duplicate and purity guards, monthly repricing')
 const result=monthlyBuild_(old,nextMonth_(p.period),feb)
 assert.equal(result.pending,0)
 assert.equal(result.d.balances[0][1],73780)
@@ -41,9 +54,9 @@ function simulate(input,prior,edit){
  const payload=JSON.parse(JSON.stringify(input))
  let ready=false
  const render=new Function('document','google','return ('+reviewPersonal.toString()+')')(document,{script:{run:api}})
- const flags={Receivable:{},Payable:{}}
+ const flags={Receivable:{parentElement:{style:{}}},Payable:{parentElement:{style:{}}}}
  const save=render(reviewModel_(payload,prior),document.body,k=>flags[k])
- assert.equal(flags.Receivable.checked,true)
+ assert.equal(flags.Receivable.parentElement.style.display,'none')
  const find=t=>nodes.filter(n=>n.textContent===t).at(-1)
  const button=save.status
  edit(nodes,find,button)
@@ -53,48 +66,47 @@ function simulate(input,prior,edit){
 }
 const office=simulate(missing,{},(nodes,find,button)=>{
  assert.equal(button.disabled,true)
- for(const x of nodes.filter(n=>n.textContent==='Opening ₹ ')){x.children[0].value='0';x.children[0].oninput()}
- find('Use expected closing').onclick()
+ find('Confirm all calculated balances').onclick()
 })
 assert.equal(parse_(office).people.at(-1).close,1500)
 assert.equal(previewFinance(office).count,10)
 const demo={...p,peopleCsv:'',people:[{type:'Receivable',name:'Demo',close:'0'}],banks:[{name:'Demo Bank',csv:[p.banks[0].csv.split('\\n')[0],'01-01-2026,Demo,20,,1980,LEND:Demo','02-01-2026,Demo,925,,1055,LEND:Demo','03-01-2026,Demo,350,,705,LEND:Demo','04-01-2026,Demo,64,,641,LEND:Demo'].join('\\n')}],loan:'',inv:'',cats:[],types:[]}
-function enter(find,label,value){const e=find(label+' ').children[0];e.value=value;e.oninput()}
 const four=simulate(demo,{},(nodes,find,button)=>{
- enter(find,'Opening ₹','0')
+ find('Use bank estimate').onclick()
  assert.equal(button.disabled,true)
  assert.equal(nodes.some(n=>String(n.textContent).includes('₹1,359')),true)
- find('Use expected closing').onclick()
+ find('Confirm').onclick()
 })
 assert.equal(parse_(four).people[0].close,1359)
 const wrong=JSON.parse(JSON.stringify(four));wrong.people[0].close=0
-assert.throws(()=>parse_(wrong),/expected ₹1359/)
+assert.throws(()=>parse_(wrong),/Check the amounts|expected ₹1359/)
 const settled=simulate(demo,{},(nodes,find,button)=>{
- enter(find,'Opening ₹','0');enter(find,'Adjustment ₹','-1359');assert.equal(button.disabled,true)
- enter(find,'Reason','Cash received')
+ const reason=nodes.filter(n=>n.tag==='select'&&n.children.some(c=>c.value==='cash')).at(-1)
+ assert.equal(button.disabled,true)
+ reason.value='cash';reason.onchange();find('Confirm').onclick()
 })
 const fixed=parse_(settled),paidRows=records_(fixed,p.name),testPlan={out:{'2026-01':{}},accounts:[]}
 peoplePlan_(paidRows,{...fixed,period:p.period},testPlan)
 assert.equal(testPlan.out[p.period][17],0)
 assert.equal(testPlan.out[p.period][63],1359)
-assert.equal(testPlan.accounts[0][5].includes('Cash received'),true)
+assert.equal(testPlan.accounts[0][5].includes('Cash settlement'),true)
 const pendingDemo=simulate(demo,{},(nodes,find)=>{
- const menus=nodes.filter(n=>n.tag==='select')
+ const menus=nodes.filter(n=>n.tag==='select'&&n.children.some(c=>c.value==='track'))
  for(const m of menus){m.value='later';m.onchange()}
- enter(find,'Opening ₹','0')
+ find('Confirm all calculated balances').onclick()
 })
 assert.equal(records_(parse_(pendingDemo),p.name).filter(pendingEntry_).length,4)
 const pay={...feb,peopleFile:'',peopleCsv:'',banks:[{name:'Demo Bank',csv:next[0]+'\\n10-02-2026,Arjun,,500,74280,RECOVER:Arjun\\n11-02-2026,Meera,200,,74080,REPAY:Meera'}]}
 const reviewed=simulate(pay,old,(nodes,find)=>{
- for(const x of nodes.filter(n=>n.textContent==='Opening ₹ '))assert.equal(x.children[0].readOnly,true)
- for(const x of nodes.filter(n=>n.textContent==='Use expected closing'))x.onclick()
+ assert.ok(nodes.some(n=>String(n.textContent).includes('Carried forward')))
+ find('Confirm all calculated balances').onclick()
 })
 const update=monthlyBuild_(old,nextMonth_(p.period),reviewed)
 assert.equal(update.d.out['2026-02'][17],2500)
 assert.equal(update.d.out['2026-02'][29],2800)
 assert.equal(update.pending,0)
 reviewed.recon.accounts[0].start=1
-assert.throws(()=>monthlyBuild_(old,nextMonth_(p.period),reviewed),/opening balance/)
+assert.throws(()=>monthlyBuild_(old,nextMonth_(p.period),reviewed),/opening balance|Check the amounts/)
 console.log('PASS: interactive setup, missing reimbursement, four debits, cash settlement, deferral and monthly carry')
 
 }
@@ -183,33 +195,38 @@ for(const monthly of [false,true]){
  const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
  assert.equal(formats.length,4)
  for(const i of [0,3]){
-  assert.equal(formats[i].includes('Do not net opposite debts'),true)
+  assert.equal(formats[i].includes('Use one running balance per person'),true)
   assert.equal(formats[i].includes(monthly?'last confirmed closing principal':'before the first statement'),true)
  }
  assert.equal(formats[0].includes('Leave Hint blank'),true)
- assert.equal(formats[3].includes('one row per Type and Name'),true)
+ assert.equal(formats[3].includes('one row per name'),true)
 }
 console.log('PASS: setup and monthly reconciliation prompts')
 
 // Run the upload listeners with fake file controls and real CSV parsing.
 async function inlineChecks(monthly){
- const createElement=tag=>({tag,style:{},children:[],events:{},files:[],value:'',appendChild(x){this.children.push(x)},append(x){if(typeof x!=='string')this.children.push(x)},after(x){this.next=x},replaceChildren(){this.children=[]},setAttribute(){},addEventListener(k,f){this.events[k]=f},querySelectorAll(t){return this.children.flatMap(c=>[...(c.tag===t?[c]:[]),...c.querySelectorAll(t)])}})
+ const createElement=tag=>({tag,validity:{valid:true},dataset:{},querySelector(){return null},parentElement:{style:{}},style:{},children:[],events:{},files:[],value:'',appendChild(x){this.children.push(x)},append(x){if(typeof x!=='string')this.children.push(x)},after(x){this.next=x},replaceChildren(){this.children=[]},setAttribute(){},addEventListener(k,f){this.events[k]=f},querySelectorAll(t){return this.children.flatMap(c=>[...(c.tag===t?[c]:[]),...c.querySelectorAll(t)])}})
  const ids={},el=k=>ids[k],add=(r,t,l)=>{const e=createElement(t);e.textContent=l||'';r.append(e);return e}
  for(const k of ['asof','carry','banks','inv','loan','peopleFile','people','Payable','Receivable','num','types',...(monthly?[]:['loanBox','cats','investmentBox'])])ids[k]=createElement('div')
  const bank=add(el('banks'),'section'),name=add(bank,'input'),file=add(bank,'input')
  name.value='Demo Bank'
  const resize=()=>{el('types').replaceChildren();for(let i=0;i<+el('num').value;i++)add(el('types'),'select')}
  const run={withFailureHandler(){return this},withSuccessHandler(ok){this.ok=ok;return this},personalReviewData(data){this.ok(reviewModel_(data,{}))},vaultPreviewFile(csv,k){this.ok(vaultPreviewFile(csv,k))}}
- const boot=new Function('document','google','el','add','resize','cfg','p','read','reviewPersonal','return ('+inlineVault.toString()+')')
- const apply=boot({createElement},{script:{run}},el,add,resize,{}, {key:p.period},async f=>f.files[0],new Function('document','return ('+reviewPersonal.toString()+')')({createElement}))(monthly)
+ const boot=new Function('document','google','el','add','resize','cfg','p','read','reviewPersonal',tangibleValue_.toString()+';'+bullionValue_.toString()+';'+tangibleEditor.toString()+';return ('+inlineVault.toString()+')')
+ const apply=boot({createElement,getElementById:el},{script:{run}},el,add,resize,{calendar:[{key:p.period}],from:p.period}, {key:p.period},async f=>f.files[0],new Function('document','return ('+reviewPersonal.toString()+')')({createElement}))(monthly)
+ const manual=(monthly?el('inv').next.next:el('investmentBox').next).next
+ const panels=manual.querySelectorAll('fieldset'),toggles=manual.querySelectorAll('input')
+ assert.equal(panels.length,4)
+ assert.ok(panels.every(x=>x.hidden&&x.disabled))
+ toggles.forEach((c,i)=>{c.checked=true;c.onchange();assert.equal(panels[i].hidden,false);assert.ok(panels[i].querySelectorAll('input').length);c.checked=false;c.onchange();assert.ok(panels[i].hidden&&panels[i].disabled)})
  file.files=[p.banks[0].csv]
  await el('banks').events.change()
- assert.equal(el('Payable').checked,true)
- assert.equal(el('Receivable').checked,true)
+ assert.equal(el('Payable').parentElement.style.display,'none')
+ assert.equal(el('Receivable').parentElement.style.display,'none')
  file.files=[p.banks[0].csv.split('\n').slice(0,5).join('\n')]
  await el('banks').events.change()
- assert.equal(el('Payable').checked,false)
- assert.equal(el('Receivable').checked,false)
+ assert.equal(el('Payable').parentElement.style.display,'none')
+ assert.equal(el('Receivable').parentElement.style.display,'none')
  el('loan').files=[p.loan];await el('loan').onchange()
  if(!monthly)assert.equal(el('types').children[0].value,'Home loan')
  const inv=el('inv'),checks=()=> (el('cats')||inv.next).querySelectorAll('input').filter(c=>c.checked).map(c=>c.value).join()
