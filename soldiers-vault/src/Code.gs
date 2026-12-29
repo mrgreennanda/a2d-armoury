@@ -334,6 +334,7 @@ function prediction_(r,d){
  const tags=Object.entries(d.extra||{}).filter(([k,v])=>v.word&&m.includes(v.word))
  if(tags.length===1&&!r[4])return [tags[0][0],true]
  if(tags.length>1)return ['',false]
+ if(r[3]&&(!h||h==='SUB')){const hit=serviceGuess_(r[2],h==='SUB');if(hit)return ['Subscriptions • '+hit[0],h==='SUB'||/AUTOPAY|SUBSCRIPTION|RECURRING/.test(m)]}
  if(r[3]&&(/^EMI|^CC$/.test(h)||(!h&&/\b(?:DIRECT DR|EMI|NACH|ECS)\b/.test(m))))return loanPick_(r,d)
 
 
@@ -512,6 +513,66 @@ function learn_(rows,d){
 }
 
 // Child accounts share the existing annual report rows.
+const serviceGroups_={
+ Streaming:['Netflix','Amazon Prime Video','JioHotstar','SonyLIV','ZEE5','YouTube Premium','Sun NXT','aha Video','Apple TV+'],
+ Music:['Spotify','Apple Music','YouTube Music','Amazon Music','JioSaavn'],
+ Software:['Adobe','Microsoft 365','Canva Pro','Epidemic Sound'],
+ 'Cloud storage':['Google One','iCloud','Dropbox'],
+ Memberships:['Amazon Prime','Swiggy One','Zomato Gold'],
+ 'AI tools':['ChatGPT','Claude','Gemini Advanced','Perplexity Pro','GitHub Copilot'],
+ MicroDrama:['MicroDrama','DramaBox','ReelShort','ShortMax','Kuku TV','QuickTV','DramaWave','FlickReels'],
+ Dating:['Tinder','Bumble','Hinge','Aisle','happn','OkCupid','Grindr','QuackQuack','TrulyMadly','Schmooze']
+}
+function serviceGuess_(memo,tag){
+ const m=String(memo).toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim(),tight=m.replace(/ /g,'')
+ if(/OPENAI|ANTHROPIC/.test(tight)&&/API|CREDIT/.test(m))return
+ for(const [group,list] of Object.entries(serviceGroups_))for(const name of list){
+  const word=name.toUpperCase().replace(/[^A-Z0-9]/g,'')
+  if(!tight.includes(word)&&!(name==='ChatGPT'&&tight.includes('OPENAI'))&&!(name==='Claude'&&tight.includes('ANTHROPIC'))&&!(name==='Amazon Prime Video'&&tight.includes('PRIMEVIDEO')))continue
+  if(['Claude','Hinge','Aisle','Bumble','happn','Schmooze'].includes(name)&&!/(CLAUDEAI|ANTHROPIC|HINGEAPP|BUMBLEAPP|AISLEAPP)/.test(tight)&&!tag&&!/AUTOPAY|RECURRING|SUBSCRIPTION/.test(m))continue
+  return [group,name]
+ }
+}
+function subFields_(s,start,rows,edit){
+ const head=s.getRange('L4:M4'),titles=head.getValues()[0]
+ if(titles.some((v,i)=>v&&v!==['Service','Billing'][i]))return
+ head.setValues([['Service','Billing']]).setBackground('#1c4885').setFontColor('#ffffff').setFontWeight('bold')
+ s.setColumnWidth(12,190);s.setColumnWidth(13,125)
+ const rule=l=>SpreadsheetApp.newDataValidation().requireValueInList(l,true)
+ const fields=s.getRange(start,12,rows.length,2),values=fields.getValues()
+ const all=Object.values(serviceGroups_).flat(),by={},cycle=rule(['Monthly','Yearly','One-time']).setAllowInvalid(false).setHelpText('Leave empty to detect repeated payments. One-time purchases count only as expenses.').build()
+ const validations=rows.map((r,i)=>{
+  if(!(r[3]>0&&/^Subscriptions( • |$)/.test(r[7]))){
+   if(edit&&values[i].some(Boolean))s.getRange(start+i,12,1,2).clearContent()
+   return [null,null]
+  }
+  const group=r[7].split(' • ')[1]||'All',list=serviceGroups_[group]||all
+  const hit=serviceGuess_(r[2],true)
+  if(edit&&values[i][0]&&all.includes(values[i][0])&&!list.includes(values[i][0])){
+   s.getRange(start+i,12,1,2).clearContent();values[i][0]=''
+  }
+  if(!values[i][0]&&hit&&list.includes(hit[1]))s.getRange(start+i,12).setValue(hit[1])
+  if(!by[group])by[group]=rule(list).setAllowInvalid(true).setHelpText('Select a service or type your own name. Check suggestions against the receipt.').build()
+  return [by[group],cycle]
+ })
+ fields.setDataValidations(validations).setBackgrounds(validations.map(([v])=>v?['#e6f2ff','#e6f2ff']:[null,null]))
+}
+function subscriptionsReport_(b){
+ const v=b.getSheetByName('Vault'),d=b.getSheetByName('Dashboard'),s=b.getSheetByName('Bank Statements')
+ if(!v||!d||!s)return
+ const filter=s.getFilter()
+ if(filter&&filter.getRange().getNumColumns()===11){
+  const rg=filter.getRange(),criteria=Array.from({length:11},(_,i)=>filter.getColumnFilterCriteria(i+1))
+  filter.remove()
+  const updated=s.getRange(4,1,rg.getNumRows(),13).createFilter()
+  criteria.forEach((c,i)=>{if(c)updated.setColumnFilterCriteria(i+1,c)})
+ }
+ const f=v.getRange('M90').getFormula()
+ if(!f.includes('payees,')||f.includes('subrow,')||s.getRange('L4:M4').getValues()[0].some((x,i)=>x&&x!==['Service','Billing'][i]))return
+ const formulas={"M90":"=IFERROR(LET(dates,ARRAYFORMULA(IFERROR(DATE(VALUE(RIGHT('Bank Statements'!A5:A,4)),VALUE(MID('Bank Statements'!A5:A,4,2)),VALUE(LEFT('Bank Statements'!A5:A,2))),0)),remarks,ARRAYFORMULA(UPPER(TRIM(REGEXREPLACE('Bank Statements'!C5:C,\"[\\r\\n]+\",\" \")))),rawpayee,ARRAYFORMULA(IFERROR(REGEXEXTRACT(remarks,\"UPI/DR/[0-9]+/([^/]+)\"),TRIM(REGEXREPLACE(remarks,\"[0-9/_.-]+\",\" \")))),subrow,ARRAYFORMULA(REGEXMATCH('Bank Statements'!H5:H,\"^Subscriptions( • |$)\")),service,ARRAYFORMULA(TRIM('Bank Statements'!L5:L)),cycle,ARRAYFORMULA(IF(subrow,'Bank Statements'!M5:M,\"\")),payees,ARRAYFORMULA(IF(subrow*(service<>\"\"),service,rawpayee)),tags,ARRAYFORMULA(IF(cycle=\"Yearly\",12,IF(cycle=\"Monthly\",4,--((REGEXMATCH(remarks,\"AUTOPAY|RECURRING|SUBSCRIPTION|MANDATE|ECS/|NACH/\")+subrow)>0)))),FILTER({payees,'Bank Statements'!B5:B,'Bank Statements'!D5:D,dates,tags},cycle<>\"One-time\",dates>=EDATE(A4,-11),dates<=EOMONTH(A4,0),'Bank Statements'!D5:D>0,'Bank Statements'!D5:D<>\"\",payees<>\"\",REGEXMATCH('Bank Statements'!J5:J,\"^(Confirmed|Learned|Auto)$\"),REGEXMATCH('Bank Statements'!H5:H,\"^(Pay |Own transfer|Properties|Vehicles|FD / RD|Stocks|Mutual Funds|Gold/Silver|Other assets|Invest |Broker|Receivable|Payable|Card settlement|Family paid|Rent|Insurance|Loan proceeds)\")=FALSE,'Bank Statements'!I5:I<>\"Obligation\")),\"\")","S90":"=IFERROR(UNIQUE(FILTER(M90:Q,P90:P<>\"\",((P90:P>=A4)+(Q90:Q=12))>0)),\"\")","X90":"=IFERROR(MAP(FILTER(S90:S,S90:S<>\"\"),FILTER(T90:T,S90:S<>\"\"),FILTER(U90:U,S90:S<>\"\"),FILTER(V90:V,S90:S<>\"\"),FILTER(W90:W,S90:S<>\"\"),LAMBDA(nm,bk,amt,dt,tag,LET(last,COUNTIFS(M90:M,nm,N90:N,bk,O90:O,amt,P90:P,\">=\"&EDATE(dt,-1)-4,P90:P,\"<=\"&EDATE(dt,-1)+4,P90:P,\"<\"&A4),older,COUNTIFS(M90:M,nm,N90:N,bk,O90:O,amt,P90:P,\">=\"&EDATE(dt,-2)-4,P90:P,\"<=\"&EDATE(dt,-2)+4,P90:P,\"<\"&EDATE(A4,-1)),IF(tag>=4,tag,IF(last,IF(older,3,IF(tag,2,0)),0))))),\"\")","Z90":"=IFERROR(LET(items,SORT(FILTER({S90:S&\" · \"&T90:T&IF(X90:X>=4,\"\",\" · ₹\"&U90:U),V90:V,X90:X,IF(X90:X=12,U90:U/12,U90:U)},X90:X>0,X90:X<>\"\"),2,FALSE),SORT(SORTN(items,ROWS(items),2,1,TRUE),4,FALSE)),\"\")"},labels={"F61":"Billing","A61":"Service / bank","A68":"In Bank Statements, choose Subscriptions in H, then service in L and billing in M. Leave billing blank to detect repeat charges.","A69":"Five largest shown. Yearly plans are spread over 12 months. Savings estimate future renewals only.","A67":"=IF(Vault!A1,\"Monthly equivalent    \"&TEXT(D58,\"₹#,##0.00\")&\" → \"&TEXT(D58-H58,\"₹#,##0.00\")&\"     •     Projected annual cost    \"&TEXT((D58-H58)*12,\"₹#,##0.00\"),\"\")","F62":"=IF(A62=\"\",\"\",SWITCH(Vault!AB90,12,\"Yearly\",4,\"Monthly\",3,\"3+ months\",\"2 months\"))","F63":"=IF(A63=\"\",\"\",SWITCH(Vault!AB91,12,\"Yearly\",4,\"Monthly\",3,\"3+ months\",\"2 months\"))","F64":"=IF(A64=\"\",\"\",SWITCH(Vault!AB92,12,\"Yearly\",4,\"Monthly\",3,\"3+ months\",\"2 months\"))","F65":"=IF(A65=\"\",\"\",SWITCH(Vault!AB93,12,\"Yearly\",4,\"Monthly\",3,\"3+ months\",\"2 months\"))","F66":"=IF(A66=\"\",\"\",SWITCH(Vault!AB94,12,\"Yearly\",4,\"Monthly\",3,\"3+ months\",\"2 months\"))"}
+ for(const [a,x] of Object.entries(labels))d.getRange(a).setValue(x)
+ for(const a of ['S90','X90','Z90','M90'])v.getRange(a).setFormula(formulas[a])
+}
 const spendingTypes_=[
  [51,'Food & dining','Essential','Everyday meals','Office meals'],
  [51,'Food & dining','Lifestyle','Food delivery','Dining out','Tea & snacks','Desserts'],
@@ -520,7 +581,7 @@ const spendingTypes_=[
  [49,'Utilities','Essential','Mobile recharge','Broadband'],
  [52,'Transport','Essential','Fuel','Public transport','Cab & auto','Parking & tolls','Vehicle service'],
  [54,'Entertainment','Lifestyle','Movie tickets','Events','Gaming'],
- [56,'Subscriptions','Lifestyle','Streaming','Music','Software','Cloud storage','Memberships'],
+ [56,'Subscriptions','Lifestyle',...Object.keys(serviceGroups_)],
  [53,'Shopping','Lifestyle','Clothing','Electronics','Personal care'],
  [56,'Health','Essential','Medicines','Doctor visits','Tests'],
  [56,'Family','Essential','Childcare','School fees','Elder care','Pet care'],
@@ -539,6 +600,7 @@ function addTypes_(route){
  return route
 }
 function diningReport_(b){
+ subscriptionsReport_(b)
  const sheet=b.getSheetByName('Vault');if(!sheet)return
  const range=sheet.getRange('B18:BI18'),fs=range.getFormulas()[0]
  // Old templates count only the original dining category. Preserve each original SUMIFS and include child accounts.
@@ -576,7 +638,7 @@ function choices_(s,d,start,rows){
  h.setBackgrounds(colors.map(x=>[x[0]])).setFontColors(colors.map(x=>[x[1]]))
  s.getRange(start,4,rows.length,2).setFontColors(rows.map(()=>['#a23224','#106246']))
  s.getRange('D4:E4').setValues([['Out • Debit ₹','In • Credit ₹']]).setBackgrounds([['#a23224','#106246']]).setFontColor('#ffffff')
- s.setColumnWidth(8,330)
+ s.setColumnWidth(8,330);subFields_(s,start,rows)
 }
 
 function expenseType(){option_(false)}
@@ -671,14 +733,14 @@ function project_(bank,loans,hold,route){
 function table_(s,rows,w){
  const count=Math.max(0,s.getLastRow()-4)
  if(s.getFilter())s.getFilter().remove()
- if(count)s.getRange(5,1,count,w).clearContent()
+ if(count)s.getRange(5,1,count,w===11&&s.getRange('L4').getValue()==='Service'?13:w).clearContent()
  if(!rows.length)return
  if(s.getMaxRows()<rows.length+4)s.insertRowsAfter(s.getMaxRows(),rows.length+4-s.getMaxRows())
  const rg=s.getRange(5,1,rows.length,w)
  rg.setNumberFormat("@").setFontFamily("Arial").setFontSize(10).setBackground("#ffffff").setBorder(true,true,true,true,true,true,"#b7b7b7",SpreadsheetApp.BorderStyle.SOLID)
  const money={Accounts:[4,5],"Bank Statements":[4,5,6],"Loan Statements":[7,8,10,11,12,13,14,15],"Investment Statements":[9,10,13]}
  for(const col of money[s.getName()])s.getRange(5,col,rows.length,1).setNumberFormat('"₹"#,##0.00;[Red]("₹"#,##0.00);0')
- rg.setValues(rows);s.getRange(4,1,rows.length+1,w).createFilter()
+ rg.setValues(rows);s.getRange(4,1,rows.length+1,w===11?13:w).createFilter()
 }
 function reportRow_(code){return ({29:32,30:29,31:30,32:31})[code]||Number(code)}
 function paint_(b,plan,old){
@@ -812,6 +874,7 @@ function onEdit(e){
     if(g.getNumRows()===1&&g.getNumColumns()===1)g.setValue(e.oldValue||'')
     e.source.toast('Prior months are closed. Undo any bulk changes to older rows.','Bank Statements',10);return
    }
+   if(g.getColumn()<=8)subFields_(s,first,s.getRange(first,1,n,11).getValues(),true)
    const a=s.getRange(first,8,n,4).getValues()
    s.getRange(first,9,n,2).setValues(a.map(([k,v,status,tip])=>[g.getLastColumn()>=9?v:(tip&&tip.startsWith('Try • '+k+' • ')&&behaviour_.includes(tip.split(' • ').pop())?tip.split(' • ').pop():behaviourFor_(k,d)),k?'Refresh needed':'Cleared']))
   }
@@ -1640,7 +1703,7 @@ function statementRows_(s,rows,w,period,append){
  const rg=s.getRange(last+1,1,rows.length,w);rg.setNumberFormat('@').setFontFamily('Arial').setFontSize(10).setBackground('#ffffff').setBorder(true,true,true,true,true,true,'#b7b7b7',SpreadsheetApp.BorderStyle.SOLID)
  const cols=loan?[7,8,10,11,12,13,14,15]:w===11?[4,5,6]:[9,10,13]
  for(const j of cols)s.getRange(last+1,j,rows.length,1).setNumberFormat('"₹"#,##0.00;[Red]("₹"#,##0.00);0')
- rg.setValues(rows);s.getRange(4,1,last+rows.length-3,w).createFilter()
+ rg.setValues(rows);s.getRange(4,1,last+rows.length-3,w===11?13:w).createFilter()
 }
 function currentBanner_(s,d,need){
  bankBanner_(s,need);if(!d.monthly)return
@@ -1662,7 +1725,7 @@ function finishMonthly(p,interactive){return lock_(()=>{
  table_(ac,plan.accounts,7);ac.getRange('A3').setValue('View only • '+d.role+' • '+d.period+' • '+pending+' pending'+(need?' • Check broker cash':''));currentBanner_(s,d,need)
  apply();SpreadsheetApp.flush();save_(b,d);SpreadsheetApp.flush()
  }catch(err){
- for(const [t,n] of original){if(t.getFilter())t.getFilter().remove();if(t.getLastRow()>n)t.getRange(n+1,1,t.getLastRow()-n,t===s?11:t===lo?17:13).clear();if(n>4)t.getRange(4,1,n-3,t===s?11:t===lo?17:13).createFilter()}
+ for(const [t,n] of original){if(t.getFilter())t.getFilter().remove();if(t.getLastRow()>n)t.getRange(n+1,1,t.getLastRow()-n,t===s?13:t===lo?17:13).clear();if(n>4)t.getRange(4,1,n-3,t===s?13:t===lo?17:13).createFilter()}
  for(const j of Object.keys(d.out[d.period]))if(oldValues[reportRow_(j)-1][0]==='')year.getRange(reportRow_(j),col).clearContent()
  table_(ac,accounts,7);ac.getRange('A3').setValue(title);currentBanner_(s,old,false);save_(b,old);throw err
  }
@@ -1735,7 +1798,7 @@ const PUBLIC_VAULT_="1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c"
 const REVIEW_PANEL_="<!doctype html><meta charset=\"utf-8\"><style>body{font:14px/1.55 Arial;color:#17283b;margin:12px}h3,button{padding:10px;border:0;background:#1c4587;color:white;font-weight:bold}button{cursor:pointer;width:100%;margin:4px 0;text-align:left}button:disabled{opacity:.6}#status{background:#fff3d8;padding:10px;font-weight:bold}#all,#review,#dash{background:#dfedff;color:#183864}#plan{background:#146649}#msg{color:#9d3926}</style><h3>Bank transactions</h3><div id=\"status\"></div><p id=\"guide\"></p><button id=\"refresh\">Refresh matches & reports</button><button id=\"plan\">Continue to Financial Planning →</button><button id=\"review\">Show pending only</button><button id=\"all\">Show all transactions</button><button id=\"dash\">View dashboard</button><p id=\"msg\" role=\"status\"></p>"
 const REVIEW_CLIENT_="function vaultSideUI(m){const get=id=>document.getElementById(id),buttons=document.querySelectorAll('button');function render(x){m=x;get('status').textContent=x.pending+' pending  •  '+x.dirty+' to refresh';get('guide').textContent=x.issue?x.issue:x.pending||x.dirty?'H shows red for money out and green for money in. For refunds, select H and use Finance → Show all accounts for this row. For expenses, check I. Column K shows suggestions. Refresh after editing.':'All matches refreshed. Continue to confirm your emergency fund and FIRE goals.';get('plan').hidden=!!(x.pending||x.dirty);get('review').hidden=!x.pending;get('dash').textContent=x.pending||x.dirty?'View provisional dashboard':'View dashboard';get('msg').textContent='';buttons.forEach(b=>b.disabled=false)}buttons.forEach(b=>b.onclick=()=>{buttons.forEach(a=>a.disabled=true);get('msg').textContent='Working…';google.script.run.withFailureHandler(e=>{get('msg').textContent=e.message;buttons.forEach(a=>a.disabled=false)}).withSuccessHandler(x=>{if(x.close)google.script.host.close();else render(x)}).vaultNavigate(b.id==='review'?'filter':b.id==='all'?'showAll':b.id,m.key)});render(m)}"
 function reviewCount_(rows,key,from){let pending=0,dirty=0,learned=0,first=-1;rows.forEach((r,i)=>{if(pendingEntry_(r))pending++;else if(!['Auto','Confirmed','Learned'].includes(r[9]))dirty++;if(r[9]==='Learned')learned++;if(first<0&&(!r[7]||!['Auto','Confirmed','Learned'].includes(r[9])))first=i});return {issue:(rows.find(r=>r[9]==='Check balance'||(!r[7]&&pc_(r[6])&&r[10]))||[])[10]||'',key,period:from&&from!==key?from+' – '+key:key,total:rows.length,pending,dirty,learned,first}}
-function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements');let d=vault_(b);fail_(d&&(!key||key===d.period),'Reopen Finance → Review bank matches for the current period.');if(action==='refresh'){updateReports_({});d=vault_(b)}const a=activeBank_(s,d),m=reviewCount_(a.rows,d.period,d.monthly?'':d.from),need=m.pending+m.dirty;let filter=s.getFilter();if(action==='dashboard'){b.getSheetByName('Dashboard').activate();return {close:true}}if(action==='plan'){fail_(!need,'Refresh matches and resolve the remaining transactions first.');financialGoals();return {close:true}}const pendingOnly=need&&action!=='all'&&action!=='showAll';if(!filter)filter=s.getRange(4,1,s.getLastRow()-3,11).createFilter();else for(let j=1;j<=11;j++)if(filter.getColumnFilterCriteria(j))filter.removeColumnFilterCriteria(j);if(pendingOnly)filter.setColumnFilterCriteria(10,SpreadsheetApp.newFilterCriteria().setHiddenValues(['Auto','Confirmed','Learned']).build());s.activate();s.getRange(a.index[pendingOnly?m.first:0],8).activate();if(action==='open'||action==='review'||action==='all'){const panel=HtmlService.createHtmlOutput(REVIEW_PANEL_+'<script>('+REVIEW_CLIENT_+')('+JSON.stringify(m).replace(/</g,'\\u003c')+')</script>').setTitle('Transaction review');SpreadsheetApp.getUi().showSidebar(panel)}return m}
+function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements');let d=vault_(b);fail_(d&&(!key||key===d.period),'Reopen Finance → Review bank matches for the current period.');if(action==='refresh'){updateReports_({});d=vault_(b)}const a=activeBank_(s,d),m=reviewCount_(a.rows,d.period,d.monthly?'':d.from),need=m.pending+m.dirty;let filter=s.getFilter();if(action==='dashboard'){b.getSheetByName('Dashboard').activate();return {close:true}}if(action==='plan'){fail_(!need,'Refresh matches and resolve the remaining transactions first.');financialGoals();return {close:true}}const pendingOnly=need&&action!=='all'&&action!=='showAll';if(!filter)filter=s.getRange(4,1,s.getLastRow()-3,13).createFilter();else for(let j=1;j<=11;j++)if(filter.getColumnFilterCriteria(j))filter.removeColumnFilterCriteria(j);if(pendingOnly)filter.setColumnFilterCriteria(10,SpreadsheetApp.newFilterCriteria().setHiddenValues(['Auto','Confirmed','Learned']).build());s.activate();s.getRange(a.index[pendingOnly?m.first:0],8).activate();if(action==='open'||action==='review'||action==='all'){const panel=HtmlService.createHtmlOutput(REVIEW_PANEL_+'<script>('+REVIEW_CLIENT_+')('+JSON.stringify(m).replace(/</g,'\\u003c')+')</script>').setTitle('Transaction review');SpreadsheetApp.getUi().showSidebar(panel)}return m}
 
 
 // Guided updates. Keep the version marker on its own line for release checks.
