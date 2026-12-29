@@ -1613,7 +1613,7 @@ function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getShe
 
 
 // Guided updates. Keep the version marker on its own line for release checks.
-const SV_VERSION_ = '1.2.1'
+const SV_VERSION_ = '1.3.0'
 const SV_CHECKPOINT_ = 'sv.update.pending'
 function svCompare_(a,b){
  const parts=s=>{if(!/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(s))throw Error('Invalid version');return s.split('.').map(Number)}
