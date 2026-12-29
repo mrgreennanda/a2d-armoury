@@ -48,23 +48,33 @@ If your workbook predates guided updates, make a private backup first. From the 
 6. Reconcile **Money lent and borrowed** below before selecting **Validate & review**. Confirm and save once. Use **Finance → Review bank matches** to return. In **Bank Statements** review column H (account) and I (behaviour where applicable). Check automatic suggestions too. Tick **K2** to refresh. Resolve outstanding matches before continuing. **K3** controls learning.
 7. Open **Finance → Financial goals & protection**. Correct estimated essential expenses, confirm insurance, choose reserve and FIRE targets, and allocate savings and eligible FDs. Use **Plan** for budgets. The dashboard month selector is **K2 on Dashboard**, separate from the refresh checkbox.
 
+## Enter assets manually
+
+In **First-time setup** or **Monthly update**, open **Investments → Manual assets**. Tick **Vehicle**, **Property**, **Physical gold** or **Physical silver** to reveal its fields. Use Add for another item. Give each item a unique name and leave it out of the investment CSV. Skip that CSV if all holdings are manual.
+
+- **Vehicles and property** — Enter purchase month, full price, ownership percentage and annual depreciation or appreciation rate. Use 0% for a flat estimate. An entered month-end value resets the estimate for future months.
+- **Gold and silver** — Enter acquisition month, net weight in grams excluding stones, purity out of 1,000, ownership percentage and optional total cost. Manually enter the price per gram of pure metal for each applicable month. For example, 10 g at 916 purity and ₹10,000 per pure gram is worth ₹91,600. A 50% share contributes ₹45,800.
+- **Monthly review** — Saved manual assets stay selected. Check the estimate or enter the new metal price. For a full sale, enter zero value for a vehicle or property, or zero grams for a metal. Record proceeds separately.
+
+These instructions describe the current template and source on main. Older copies and tagged releases may show different controls.
+
 ## Check personal transfers before uploading
 
 In **Finance → CSV samples & prompts** or the setup or monthly dialog, copy the bank prompt and attach the sample plus redacted statements to ChatGPT. Use stable nicknames. The review happens in ChatGPT before upload. You can also prepare the CSV yourself.
 
 1. Check the proposed transfers by person and month. Correct individual rows, including family contributions, expenses and own transfers. A recurring UPI payment alone does not establish a loan.
-2. Confirm earlier dues for setup or provide the previous closing balances for monthly updates. Keep money owed to you separate from money you owe, even for the same person.
+2. Confirm earlier dues for setup or provide the previous closing balances for monthly updates. Use the same name for both directions so the tracker can show one running balance per person.
 3. If a closing balance differs, review repayments, cash, other accounts and waived amounts. For example, ₹1,000 lent and ₹600 recovered leave ₹400 outstanding when opening dues were zero. If you report ₹0, explain the ₹400 difference before confirming the balance.
 4. Keep the review table outside the upload. Retain every original transaction with uncertain hints blank. Use the optional personal prompt for confirmed closing balances only. Review unresolved items in the tracker before starting another month.
 
 ## Review lending, borrowing and reimbursements
 
-In v1.2.1 **First-time setup** and **Monthly update** show the review inside **Money lent and borrowed** as soon as the bank CSV loads. Personal hints select the relevant boxes. Ambiguous transfers remain suggestions. Add people with no bank activity manually, or use the optional personal CSV. Finish adding bank accounts and files before correcting balances. Changing the period, bank details or personal CSV restarts the review. Replacing the investment CSV resets its corrections. Use the GitHub script in your private copy. The Import tab still uses the previous workflow.
+**First-time setup** and **Monthly update** show the review inside **Money lent and borrowed** as soon as the bank CSV loads. Personal hints select the relevant boxes. Ambiguous transfers remain suggestions. Add people with no bank activity manually, or use the optional personal CSV. Finish adding bank accounts and files before correcting balances. Changing the period, bank details or personal CSV restarts the review. Replacing the investment CSV resets its corrections. Use the GitHub script in your private copy. The Import tab still uses the previous workflow.
 
-1. Check the suggested rows. Search by name, reference or amount, or choose **Show all**. Names and repeated payments are clues. Personal matches learned from earlier months remain suggestions.
-2. For money sent, choose **Lent / advanced** or **Repaid**. For money received, choose **Recovered / reimbursed** or **Borrowed**. Correct the name or type a new one. Keep a separate balance for each direction. Choose **Not personal debt** for incorrect personal hints or **Review later** to leave a row unmatched in Bank Statements.
-3. Confirm opening principal, including zero. Each prior closing balance is locked for the next month. Check the expected closing against the amount still owed. Linked holdings keep their investment statement value.
-4. For example, ₹20 + ₹925 + ₹350 + ₹64 lent from zero means ₹1,359 outstanding. If the entered closing is zero, check for a missed recovery or an expense. Use **Use expected closing** only if ₹1,359 is really owed. For a confirmed cash recovery outside the uploaded banks, enter −1359 using the minus key and explain why. Adjustments affect the closing balance once at period end and appear in Accounts. They do not create bank rows. Keep interest separate.
+1. Check who the bank statements suggest. Verify names before combining transfers. Add anyone missing.
+2. Confirm who owed money at the start and how much. Use zero if you were settled. For monthly updates, check the amount carried forward.
+3. Match each transfer to the right person. Exclude unrelated payments or choose **Review later** if unsure. Keep interest separate.
+4. Check who owes money at month-end. For example, if you owed someone ₹1,000 and paid them ₹1,200, they now owe you ₹200. If the result differs from your records, check the matches and missing transactions, then explain any confirmed difference before saving.
 5. Choose **Validate & review**, check the totals and confirm the save. Resolve deferred matches in Bank Statements before the next import. If you go back to the original form, review your choices again.
 
 In **Bank Statements**, check the status in **J** and the next step in **K**.
