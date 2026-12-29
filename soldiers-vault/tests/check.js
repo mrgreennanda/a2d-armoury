@@ -254,3 +254,19 @@ async function inlineChecks(monthly){
 }
 
 vm.runInNewContext(source+'\n'+inlineChecks.toString()+'\ninlineChecks(false).then(()=>inlineChecks(true))',{Utilities,p,console,assert},{timeout:5000}).catch(e=>{console.error(e);process.exitCode=1})
+
+vm.runInNewContext(source+'\n'+`
+ const previous={period:'2026-12',fire:1000,target:10000,fund:200,reserve:600,essential:100,health:'Pending',term:'Covered',loans:[{id:'L1',name:'Car',balance:900,interest:15,regular:100,extra:0}]}
+ const current={...previous,period:'2027-01',fire:1200,target:20000,fund:100,health:'Personal',loans:[{...previous.loans[0],balance:800,interest:14}]}
+ const result=progressRows_(previous,current)
+ const row=label=>result.find(r=>r.label===label)
+ assert.equal(row('FIRE').state,'Improved')
+ assert.match(row('FIRE').note,/Target changed/)
+ assert.equal(row('Emergency fund').state,'Worsened')
+ assert.equal(row('Loans outstanding').state,'Improved')
+ assert.equal(row('Health insurance').state,'Improved')
+ assert.equal(row('Term insurance').state,'Unchanged')
+ assert.equal(progressRows_(previous,{...current,loans:[]}).find(r=>r.label==='Loans outstanding').state,'Review')
+ assert.equal(progressRows_(null,current)[0].state,'Review')
+ console.log('PASS: monthly goals, loan balances, missing history and insurance')
+`,{console,assert},{timeout:5000})
