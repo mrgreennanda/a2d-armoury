@@ -106,7 +106,7 @@ function registerPeople_(d,opt,rows){
  for(const q of d.people)if(q.link){const h=d.holds.find(x=>x[1]===q.link),key='Invest • '+h[4]+' ['+h[1]+']';fail_(!rows.some(r=>r[7]===key),'Clear matches to '+key+' before linking.');delete d.route[key]}
 }
 function onOpen(){
- SpreadsheetApp.getUi().createMenu("Finance").addItem("First-time setup","firstSetup").addItem("Monthly update","monthlyUpdate").addItem("Financial goals & protection","financialGoals").addItem("CSV samples & prompts","templates").addItem("Review bank matches","reviewBank").addItem("Refresh reports","refreshReports").addItem("Match learning","matchLearning").addSeparator().addItem('Auto-match blank rows','autoMatch').addItem('Add Receivable','addReceivable').addItem('Add Personal Borrowing','addPayable').addItem('Manage Accounts','manageAccounts').addSeparator().addItem('Add expense type','expenseType').addItem('Import broker balances','brokerCash').addSeparator().addItem('Check for updates','checkVaultUpdates').addToUi()
+ SpreadsheetApp.getUi().createMenu("Finance").addItem("First-time setup","firstSetup").addItem("Monthly update","monthlyUpdate").addItem("Financial goals & protection","financialGoals").addItem("CSV samples & prompts","templates").addItem("Review bank matches","reviewBank").addItem("Show all accounts for this row","allAccountsForRow").addItem("Refresh reports","refreshReports").addItem("Match learning","matchLearning").addSeparator().addItem('Auto-match blank rows','autoMatch').addItem('Add Receivable','addReceivable').addItem('Add Personal Borrowing','addPayable').addItem('Manage Accounts','manageAccounts').addSeparator().addItem('Add expense type','expenseType').addItem('Import broker balances','brokerCash').addSeparator().addItem('Check for updates','checkVaultUpdates').addToUi()
  svNotice_()
 }
 function firstSetup(){const b=SpreadsheetApp.getActive();if(b.getId()!==PUBLIC_VAULT_)return dialog_(false);const html=HtmlService.createHtmlOutput('<style>body{font:15px/1.55 Arial;color:#17283b;margin:16px}a{display:inline-block;padding:10px 15px;background:#1c4587;color:white;text-decoration:none;font-weight:bold}</style><b>This is the shared template.</b><p>Keep your statements private. Make a copy in your own Drive, check its sharing settings, then open Finance → First-time setup in that copy.</p><a target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/'+PUBLIC_VAULT_+'/copy">Make a private copy →</a>').setWidth(485).setHeight(210);SpreadsheetApp.getUi().showModalDialog(html,'Start in your own copy')}
@@ -169,7 +169,7 @@ function routes_(loans){
  const a={"Salary":21,"Bonus":22,"Dividend":23,"Rental income":24,"Freelance":25,"Family received":26,"Other income":26,"Interest":26,"Own transfer":0,"Loan proceeds":0,"Card settlement (purchases already recorded)":0,"Rent":46,"Family paid":46,"Water / LPG":47,"Electricity":48,"Mobile & internet":49,"Insurance":50,"Groceries":51,"Dining & delivery":51,"Fuel & travel":52,"Shopping":53,"Entertainment":54,"Healthcare":56,"Health & Wellness":56,"Repairs & Maintenance":47,"Digital purchases":56,"Subscriptions":56,"Bank fees":56,"Other expenses":56}
  assets_.forEach((x,i)=>a[x]=36+i)
  loans.forEach(r=>a["Pay "+r[2]+" ["+r[1]+"]"]=r[3]==="Home loan"?44:/Bike|Car/.test(r[3])?45:55)
- return a
+ return addTypes_(a)
 }
 function baseline_(now=new Date()){
  const [y,m]=Utilities.formatDate(now,'Asia/Kolkata','yyyy-MM').split('-').map(Number)
@@ -276,6 +276,7 @@ function behaviourFor_(k,d){
  const n=d.route[k]
  if(!(n>=44))return ''
  if(d.extra&&d.extra[k])return d.extra[k].kind
+ if(expenseMap_[k])return expenseMap_[k].kind
  if([44,45,55].includes(n)||k==='Family paid')return 'Obligation'
  return /Shopping|Entertainment|Dining|Subscriptions|Digital purchases/.test(k)?'Lifestyle':'Essential'
 }
@@ -338,6 +339,14 @@ function prediction_(r,d){
 
 
 
+ if(r[3]&&(!h||h==='FOOD'||h==='GRO')){
+  if(/INSTAMART|BLINKIT|ZEPTO|BIGBASKET/.test(tight))return ['Groceries • Quick commerce',false]
+  if(h!=='GRO'&&/SWIGGY|ZOMATO/.test(tight))return ['Food & dining • Food delivery',true]
+  if(h!=='GRO'&&/CHAIKIN|CHAISTALL|TEAHOUSE|TEASTALL|TEASHOP|SNACKS/.test(tight))return ['Food & dining • Tea & snacks',true]
+  if(h!=='GRO'&&/RESTAURANT|CAFE/.test(tight))return ['Food & dining • Dining out',false]
+  if(!h&&/BOOKMYSHOW|PVRCINEM|INOX|CINEMAS/.test(tight))return ['Entertainment • Movie tickets',false]
+  if(!h&&/DONATION|CHARITY/.test(tight))return ['Giving • Charity',false]
+ }
  if(h==='INV:STOCK')return [broker_,false]
  if(h&&h!=='REF'&&h!=='REIM'){
   const k=h==='FAM'?(r[4]?'Family received':'Family paid'):hints_[h]
@@ -346,10 +355,10 @@ function prediction_(r,d){
  if(r[4]&&h!=='REF')return [/SALARY|PAYROLL/.test(m)?'Salary':'',false]
  if(/PLAYSTORE|GOOGLEPLAY/.test(tight))return ['Digital purchases',false]
  if(/APPLESERV|APPLEME\//.test(tight))return ['Subscriptions',false]
- if(/CHAIKIN|CHAISTALL|TEAHOUSE/.test(tight))return ['Dining & delivery',true]
+
  if(/HOTEL|BAKERY|CAFE|RESTAURANT/.test(tight))return ['Dining & delivery',false]
  if(/ATRIACO|ACTCORP/.test(tight))return ['Mobile & internet',true]
- for(const [re,k,ok] of [[/SWIGGY|ZOMATO/,'Dining & delivery',true],[/BLINKIT|ZEPTO|DMART|GROCERY/,'Groceries',true],[/BOOKMYSHOW|PVR LIMITED|CINEM|VALVE CORPORATION/,'Entertainment',true],[/NETFLIX|SPOTIFY|ADOBE SYSTE|EPIDEMIC SOUND/,'Subscriptions',true],[/APPLE ME|APPLE.COM/,'Subscriptions',false],[/ATRIA CO|THAMIZHAGA INTERNET/,'Mobile & internet',true],[/PARKING|FASTAG|PETROL/,'Fuel & travel',true],[/FOODS|TIFFIN|BAKERY|TEA HOUSE/,'Dining & delivery',false],[/AMAZON|FLIPKART/,'Shopping',false],[/TNEB|TANGEDCO/,'Electricity',true],[/LIC OF INDIA/,'Insurance',true]])if(re.test(m)||re.test(tight))return [k,ok]
+ for(const [re,k,ok] of [[/DMART|GROCERY/,'Groceries',true],[/PVR LIMITED|CINEM|VALVE CORPORATION/,'Entertainment',true],[/NETFLIX|SPOTIFY|ADOBE SYSTE|EPIDEMIC SOUND/,'Subscriptions',true],[/APPLE ME|APPLE.COM/,'Subscriptions',false],[/ATRIA CO|THAMIZHAGA INTERNET/,'Mobile & internet',true],[/PARKING|FASTAG|PETROL/,'Fuel & travel',true],[/FOODS|TIFFIN|BAKERY|TEA HOUSE/,'Dining & delivery',false],[/AMAZON|FLIPKART/,'Shopping',false],[/TNEB|TANGEDCO/,'Electricity',true],[/LIC OF INDIA/,'Insurance',true]])if(re.test(m)||re.test(tight))return [k,ok]
  return ['',false]
 }
 function propose_(r,d,upgrade=false){
@@ -392,7 +401,7 @@ function guidance_(rows){
  return rows
 }
 function bankBanner_(s,need){
- s.getRange('A2').setValue('H • Receivable = lent / recovered, Payable = borrowed / repaid. Use I for expenses. Choose learning in K3, then tick K2. Only matched rows count.'+(need?' Import broker balances.':''))
+ s.getRange('A2').setValue('H • Red = money out, green = money in. Refund? Finance → Show all accounts for this row. I = behaviour. K3 = learning. K2 = refresh.'+(need?' Import broker balances.':''))
  s.getRange('A3').setFormula('=(COUNTIF(H5:H,"<>")-COUNTIF(J5:J,"Check balance"))&" matched   •   "&(COUNTIFS(A5:A,"<>",H5:H,"")+COUNTIF(J5:J,"Check balance"))&" pending   |   Unmatched debits ₹"&TEXT(SUMIF(H5:H,"",D5:D),"#,##0.00")&"   •   Credits ₹"&TEXT(SUMIF(H5:H,"",E5:E),"#,##0.00")&IF(COUNTIF(J5:J,"Check balance")," • Check balances in K","")&IF(COUNTIF(J5:J,"Refresh needed")+COUNTIF(J5:J,"Cleared"),"   •   Refresh required","")')
  s.getRange('K4').setValue('Suggestion / next step')
 }
@@ -502,7 +511,74 @@ function learn_(rows,d){
  }
 }
 
-function choices_(s,d){s.getRange(5,8,s.getLastRow()-4,1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(d.route),true).setAllowInvalid(false).build())}
+// Child accounts share the existing annual report rows.
+const spendingTypes_=[
+ [51,'Food & dining','Essential','Everyday meals','Office meals'],
+ [51,'Food & dining','Lifestyle','Food delivery','Dining out','Tea & snacks','Desserts'],
+ [51,'Groceries','Essential','Quick commerce','Vegetables & fruit','Milk & dairy','Household supplies'],
+ [47,'Home','Essential','Domestic help','Maintenance','Repairs'],
+ [49,'Utilities','Essential','Mobile recharge','Broadband'],
+ [52,'Transport','Essential','Fuel','Public transport','Cab & auto','Parking & tolls','Vehicle service'],
+ [54,'Entertainment','Lifestyle','Movie tickets','Events','Gaming'],
+ [56,'Subscriptions','Lifestyle','Streaming','Music','Software','Cloud storage','Memberships'],
+ [53,'Shopping','Lifestyle','Clothing','Electronics','Personal care'],
+ [56,'Health','Essential','Medicines','Doctor visits','Tests'],
+ [56,'Family','Essential','Childcare','School fees','Elder care','Pet care'],
+ [54,'Giving','Lifestyle','Charity','Gifts','Celebrations'],
+ [54,'Travel','Lifestyle','Tickets','Accommodation','Activities'],
+ [56,'Education','Essential','Courses','Books'],
+ [50,'Insurance','Obligation','Health','Term','Vehicle'],
+ [56,'Finance','Obligation','Taxes','Late fees'],
+ [56,'Personal','Lifestyle','Fitness','Hobbies','Alcohol','Tobacco']
+]
+const expenseMap_=Object.create(null)
+for(const [row,parent,kind,...items] of spendingTypes_)for(const item of items)expenseMap_[parent+' • '+item]={row,parent,kind}
+function addTypes_(route){
+ const names=new Set(Object.keys(route).map(k=>k.toLowerCase()))
+ for(const [k,v] of Object.entries(expenseMap_))if(!names.has(k.toLowerCase()))route[k]=v.row
+ return route
+}
+function diningReport_(b){
+ const sheet=b.getSheetByName('Vault');if(!sheet)return
+ const range=sheet.getRange('B18:BI18'),fs=range.getFormulas()[0]
+ // Old templates count only the original dining category. Preserve each original SUMIFS and include child accounts.
+ const next=fs.map(f=>f.replace(/SUMIFS\([^()]*"Dining & delivery"[^()]*\)/g,m=>'('+m+'+'+m.replace('"Dining & delivery"','"Food & dining • *"')+')'))
+ if(next.every(Boolean)&&next.some((f,i)=>f!==fs[i]&&!fs[i].includes('"Food & dining • *"')))range.setFormulas([next.map((f,i)=>fs[i].includes('"Food & dining • *"')?fs[i]:f)])
+}
+function accountList_(route,mode){
+ const keys=Object.keys(route),income=keys.filter(k=>route[k]>=21&&route[k]<=26)
+ const out=keys.filter(k=>route[k]>=44||k==='Card settlement (purchases already recorded)')
+ const shared=keys.filter(k=>!income.includes(k)&&!out.includes(k)&&k!=='Loan proceeds')
+ const incoming=income.concat(keys.filter(k=>k==='Loan proceeds'))
+ const spend=out.sort((a,b)=>(route[a]-route[b])||a.localeCompare(b))
+ if(mode==='in')return incoming.concat(shared)
+ if(mode==='out')return spend.concat(shared)
+ return (mode==='refund'?spend.concat(shared,incoming):incoming.concat(shared,spend))
+}
+function matchRule_(route,mode){
+ return SpreadsheetApp.newDataValidation().requireValueInList(accountList_(route,mode),true).setAllowInvalid(false).setHelpText('For a refund or reversal, select this cell and use Finance → Show all accounts for this row.').build()
+}
+function allAccountsForRow(){
+ const b=SpreadsheetApp.getActive(),cell=b.getActiveSheet().getCurrentCell(),d=vault_(b)
+ if(!d||!cell||cell.getSheet().getName()!=='Bank Statements'||cell.getColumn()!==8||cell.getRow()<5||cell.getRow()>cell.getSheet().getLastRow())return b.toast('Select a matched account cell in Bank Statements column H.')
+ cell.setDataValidation(matchRule_(d.route,'all'));b.toast('Choose the original account in H. Refresh reports to restore the filtered list.')
+}
+function choices_(s,d,start,rows){
+ if(!rows.length)return
+ const cache={},modes=rows.map(r=>{
+  const m=r[4]>0?(refundRow_(r)?'refund':'in'):'out'
+  if(!cache[m])cache[m]=new Set(accountList_(d.route,m))
+  return r[7]&&!cache[m].has(r[7])?'all':m
+ })
+ const rules={},h=s.getRange(start,8,rows.length,1)
+ h.setDataValidations(modes.map(m=>[rules[m]||(rules[m]=matchRule_(d.route,m))]))
+ const colors=rows.map(r=>r[4]>0?['#dcf3e7','#106246']:['#ffe5df','#a23224'])
+ h.setBackgrounds(colors.map(x=>[x[0]])).setFontColors(colors.map(x=>[x[1]]))
+ s.getRange(start,4,rows.length,2).setFontColors(rows.map(()=>['#a23224','#106246']))
+ s.getRange('D4:E4').setValues([['Out • Debit ₹','In • Credit ₹']]).setBackgrounds([['#a23224','#106246']]).setFontColor('#ffffff')
+ s.setColumnWidth(8,330)
+}
+
 function expenseType(){option_(false)}
 function brokerCash(){
  const d=vault_(SpreadsheetApp.getActive());if(!d)return SpreadsheetApp.getUi().alert('Include broker cash in the investment CSV during first-time setup.')
@@ -589,7 +665,7 @@ function project_(bank,loans,hold,route){
   }
   if(p.asset.size)for(const r of assets.values())add(o,r[2]===cashType_?86:[11,12,92,81,15,83,85][assets_.indexOf(r[2])],r[9])
  }
- for(const [k,n] of Object.entries(route))if(n&&!/^Pay /.test(k))accounts.set("R"+k,[k,n<30?"Income":n<43?"Investment":"Expense",n<30?"Income":n<43?"Asset contribution":"Spending","","","Standard",""])
+ for(const [k,n] of Object.entries(route))if(n&&!/^Pay /.test(k))accounts.set("R"+k,[k,n<30?"Income":n<43?"Investment":"Expense",n<30?"Income":n<43?"Asset contribution":expenseMap_[k]?expenseMap_[k].parent:"Spending","","","Standard",""])
  return {out,audit,accounts:[...accounts.values()]}
 }
 function table_(s,rows,w){
@@ -654,7 +730,8 @@ function finishFinance(p,interactive){
  table_(bs,bank,11);compactBank_(bs,5,bank)
  matchControl_(bs,p.learning)
  bankBanner_(bs,needsLedger)
- for(const [col,options] of [[8,Object.keys(a.route)],[9,behaviour_]]){
+ diningReport_(b);choices_(bs,a,5,bank)
+ for(const [col,options] of [[9,behaviour_]]){
   bs.getRange(5,col,bank.length,1).setBackground("#faf7ef").setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(options,true).setAllowInvalid(false).build())
  }
  table_(s("Investment Statements"),a.holds,13)
@@ -769,6 +846,7 @@ function updateReports_(opt){
   const active=activeBank_(s,d),rows=active.rows
   if(opt.people){const priorPeople=new Map((d.people||[]).map(q=>[personKey_(q),q.close]));registerPeople_(d,opt.people,rows);if(d.openPeople)for(const q of d.people)if(priorPeople.get(personKey_(q))!==q.close||q.link)delete d.openPeople[personKey_(q)];for(const r of rows)if(!r[7]&&pc_(r[6])&&r[9]!=='Cleared')propose_(r,d)}
   if(opt.install)fail_(!d.ledger,'A prior broker ledger exists. Check it before conversion.')
+  addTypes_(d.route)
   d.route[broker_]=0
   if(!Object.keys(d.route).some(k=>k.toLowerCase()==='digital purchases'))d.route['Digital purchases']=56
   if(opt.x){fail_(!opt.broker||brokerNet_(rows)===opt.net,'Funding changed. Open the broker dialogue again.');changeOption_(d,opt.broker,opt.x,opt.net)}
@@ -782,7 +860,8 @@ function updateReports_(opt){
   const plan=matched_(rows,d),need=ledger_(rows.filter(r=>date_(r[0]).slice(0,7)===d.period),d,plan)
   for(const line of plan.accounts)if(line[1]==='Expense'&&d.extra&&d.extra[line[0]]){line[2]=expenseGroups_[d.route[line[0]]];line[5]='Custom'}
   peoplePlan_(rows,d,plan);tagMonthly_(d,plan);const apply=paint_(b,plan,d.out)
-  if(opt.people||opt.install||opt.upgrade||opt.x&&!opt.broker)choices_(s,d)
+  diningReport_(b)
+  for(let i=0,j;i<rows.length;i=j){j=i+1;while(j<rows.length&&active.index[j]===active.index[j-1]+1)j++;choices_(s,d,active.index[i],rows.slice(i,j))}
   const pending=rows.filter(pendingEntry_).length,info=(rows.length-pending)+' matched • '+pending+' pending'+(need?' • Broker balance pending':pending?' • Provisional totals':'')
   apply();active.write()
 
@@ -1510,7 +1589,7 @@ function monthlyBuild_(old,per,p){
  for(const r of old.holds){const n=a.holds.find(x=>x[1]===r[1]);if(n){fail_(r[2]===n[2]&&r[3]===n[3]&&r[4]===n[4],'Keep category, account and holding name for '+r[1])}
  else {fail_(p.carry===true,'Missing '+r[1]+'. Include it or confirm omitted holdings are unchanged.');const c=r.slice();c[0]=per.end;a.holds.push(c);carried.push(r[1])}}
  checkCash_(a.holds);if(carried.length)checks.push('Confirmed unchanged • '+carried.join(', '))
- const route={...old.route,...routes_(a.loans),...a.route};for(const q of old.people||[])delete route[personKey_(q)]
+ const route={...old.route,...routes_(a.loans),...a.route};for(const k of Object.keys(old.extra||{}))route[k]=old.route[k];for(const q of old.people||[])delete route[personKey_(q)]
  const items=(old.people||[]).filter(q=>!p.recon||!p.recon.net||q.link).map(q=>({...q,loss:0})),openPeople={},given=new Set()
  const personal=(p.people||[]).map(q=>[per.end,q.type,String(q.name||'').trim().replace(/\s+/g,' '),q.close])
  if(p.peopleFile)personal.push(...rows_(p.peopleFile,3))
@@ -1566,7 +1645,7 @@ function statementRows_(s,rows,w,period,append){
 function currentBanner_(s,d,need){
  bankBanner_(s,need);if(!d.monthly)return
  const m=d.period.slice(5)+'-'+d.period.slice(0,4),cond='A5:A,"*-'+m+'"'
- s.getRange('A2').setValue(m+' • H • Receivable = lent / recovered, Payable = borrowed / repaid. I for expenses. Prior months are closed. Learning in K3, refresh in K2.'+(need?' Check broker cash.':''))
+ s.getRange('A2').setValue(m+' • H • Red = money out, green = money in. Prior months closed. K3 = learning, K2 = refresh.'+(need?' Check broker cash.':''))
  s.getRange('A3').setFormula('=(COUNTIFS('+cond+',H5:H,"<>")-COUNTIFS('+cond+',J5:J,"Check balance"))&" matched • "&(COUNTIFS('+cond+',H5:H,"")+COUNTIFS('+cond+',J5:J,"Check balance"))&" pending | Debits ₹"&TEXT(SUMIFS(D5:D,'+cond+',H5:H,""),"#,##0.00")&" • Credits ₹"&TEXT(SUMIFS(E5:E,'+cond+',H5:H,""),"#,##0.00")&IF(COUNTIF(J5:J,"Check balance")," • Check balances in K","")&IF(COUNTIF(J5:J,"Refresh needed")+COUNTIF(J5:J,"Cleared")," • Refresh required","")')
 }
 function finishMonthly(p,interactive){return lock_(()=>{
@@ -1577,7 +1656,8 @@ function finishMonthly(p,interactive){return lock_(()=>{
  const year=b.getSheetByName(d.period.slice(0,4)),col=7+Number(d.period.slice(5)),oldValues=year.getRange(1,col,99,1).getValues()
  try{
  statementRows_(s,rows,11,d.period,true);compactBank_(s,start,rows)
- for(const [j,options] of [[8,Object.keys(d.route)],[9,behaviour_]])s.getRange(start,j,d.count,1).setBackground('#faf7ef').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(options,true).setAllowInvalid(false).build())
+ diningReport_(b);choices_(s,d,start,rows)
+ for(const [j,options] of [[9,behaviour_]])s.getRange(start,j,d.count,1).setBackground('#faf7ef').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(options,true).setAllowInvalid(false).build())
  statementRows_(lo,plan.audit,17,d.period,true);statementRows_(inv,d.holds,13,d.period,true)
  table_(ac,plan.accounts,7);ac.getRange('A3').setValue('View only • '+d.role+' • '+d.period+' • '+pending+' pending'+(need?' • Check broker cash':''));currentBanner_(s,d,need)
  apply();SpreadsheetApp.flush();save_(b,d);SpreadsheetApp.flush()
@@ -1653,7 +1733,7 @@ function goalFirst_(b,p){if(!p.cover)return;const s=b.getSheetByName('Plan'),i=g
 
 const PUBLIC_VAULT_="1sJF9XNSa9iUd4M-77fLnP1Ob4r0bbseMFREj_msBN_c"
 const REVIEW_PANEL_="<!doctype html><meta charset=\"utf-8\"><style>body{font:14px/1.55 Arial;color:#17283b;margin:12px}h3,button{padding:10px;border:0;background:#1c4587;color:white;font-weight:bold}button{cursor:pointer;width:100%;margin:4px 0;text-align:left}button:disabled{opacity:.6}#status{background:#fff3d8;padding:10px;font-weight:bold}#all,#review,#dash{background:#dfedff;color:#183864}#plan{background:#146649}#msg{color:#9d3926}</style><h3>Bank transactions</h3><div id=\"status\"></div><p id=\"guide\"></p><button id=\"refresh\">Refresh matches & reports</button><button id=\"plan\">Continue to Financial Planning →</button><button id=\"review\">Show pending only</button><button id=\"all\">Show all transactions</button><button id=\"dash\">View dashboard</button><p id=\"msg\" role=\"status\"></p>"
-const REVIEW_CLIENT_="function vaultSideUI(m){const get=id=>document.getElementById(id),buttons=document.querySelectorAll('button');function render(x){m=x;get('status').textContent=x.pending+' pending  •  '+x.dirty+' to refresh';get('guide').textContent=x.issue?x.issue:x.pending||x.dirty?'Choose an account in H. For expenses, check I. Column K shows suggestions. Refresh after editing.':'All matches refreshed. Continue to confirm your emergency fund and FIRE goals.';get('plan').hidden=!!(x.pending||x.dirty);get('review').hidden=!x.pending;get('dash').textContent=x.pending||x.dirty?'View provisional dashboard':'View dashboard';get('msg').textContent='';buttons.forEach(b=>b.disabled=false)}buttons.forEach(b=>b.onclick=()=>{buttons.forEach(a=>a.disabled=true);get('msg').textContent='Working…';google.script.run.withFailureHandler(e=>{get('msg').textContent=e.message;buttons.forEach(a=>a.disabled=false)}).withSuccessHandler(x=>{if(x.close)google.script.host.close();else render(x)}).vaultNavigate(b.id==='review'?'filter':b.id==='all'?'showAll':b.id,m.key)});render(m)}"
+const REVIEW_CLIENT_="function vaultSideUI(m){const get=id=>document.getElementById(id),buttons=document.querySelectorAll('button');function render(x){m=x;get('status').textContent=x.pending+' pending  •  '+x.dirty+' to refresh';get('guide').textContent=x.issue?x.issue:x.pending||x.dirty?'H shows red for money out and green for money in. For refunds, select H and use Finance → Show all accounts for this row. For expenses, check I. Column K shows suggestions. Refresh after editing.':'All matches refreshed. Continue to confirm your emergency fund and FIRE goals.';get('plan').hidden=!!(x.pending||x.dirty);get('review').hidden=!x.pending;get('dash').textContent=x.pending||x.dirty?'View provisional dashboard':'View dashboard';get('msg').textContent='';buttons.forEach(b=>b.disabled=false)}buttons.forEach(b=>b.onclick=()=>{buttons.forEach(a=>a.disabled=true);get('msg').textContent='Working…';google.script.run.withFailureHandler(e=>{get('msg').textContent=e.message;buttons.forEach(a=>a.disabled=false)}).withSuccessHandler(x=>{if(x.close)google.script.host.close();else render(x)}).vaultNavigate(b.id==='review'?'filter':b.id==='all'?'showAll':b.id,m.key)});render(m)}"
 function reviewCount_(rows,key,from){let pending=0,dirty=0,learned=0,first=-1;rows.forEach((r,i)=>{if(pendingEntry_(r))pending++;else if(!['Auto','Confirmed','Learned'].includes(r[9]))dirty++;if(r[9]==='Learned')learned++;if(first<0&&(!r[7]||!['Auto','Confirmed','Learned'].includes(r[9])))first=i});return {issue:(rows.find(r=>r[9]==='Check balance'||(!r[7]&&pc_(r[6])&&r[10]))||[])[10]||'',key,period:from&&from!==key?from+' – '+key:key,total:rows.length,pending,dirty,learned,first}}
 function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getSheetByName('Bank Statements');let d=vault_(b);fail_(d&&(!key||key===d.period),'Reopen Finance → Review bank matches for the current period.');if(action==='refresh'){updateReports_({});d=vault_(b)}const a=activeBank_(s,d),m=reviewCount_(a.rows,d.period,d.monthly?'':d.from),need=m.pending+m.dirty;let filter=s.getFilter();if(action==='dashboard'){b.getSheetByName('Dashboard').activate();return {close:true}}if(action==='plan'){fail_(!need,'Refresh matches and resolve the remaining transactions first.');financialGoals();return {close:true}}const pendingOnly=need&&action!=='all'&&action!=='showAll';if(!filter)filter=s.getRange(4,1,s.getLastRow()-3,11).createFilter();else for(let j=1;j<=11;j++)if(filter.getColumnFilterCriteria(j))filter.removeColumnFilterCriteria(j);if(pendingOnly)filter.setColumnFilterCriteria(10,SpreadsheetApp.newFilterCriteria().setHiddenValues(['Auto','Confirmed','Learned']).build());s.activate();s.getRange(a.index[pendingOnly?m.first:0],8).activate();if(action==='open'||action==='review'||action==='all'){const panel=HtmlService.createHtmlOutput(REVIEW_PANEL_+'<script>('+REVIEW_CLIENT_+')('+JSON.stringify(m).replace(/</g,'\\u003c')+')</script>').setTitle('Transaction review');SpreadsheetApp.getUi().showSidebar(panel)}return m}
 
