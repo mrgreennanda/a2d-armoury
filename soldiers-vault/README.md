@@ -88,6 +88,12 @@ Tick **K2** after corrections. You can refresh provisional reports while reviewi
 
 Open the **same private copy** and select **Finance → Monthly update**. Import the next completed month in sequence. Check each opening balance against the previous close. Confirm idle accounts, update holdings and review any estimated loan figures against lender statements. Validate, save once, review matches and refresh. Check both months using the dashboard selector. If interrupted, check the last saved month and statement rows before retrying.
 
+### Monthly review and missed accounts in v1.5.0
+
+Open **Finance → Monthly review** after matching. Compare FIRE savings, loan balances and interest, emergency savings and health and term cover with the previous month. Check estimates against your statements. Missing history may limit the comparison.
+
+If you missed a holding or loan, select its transaction in **Bank Statements** and choose **Finance → Manage investments** or **Manage loans**. Check the account, month and statement details before saving. Refresh your reports after matching.
+
 ## If the dialog is blocked
 
 Use **Import** in your copy if spreadsheet scripts are allowed. Enter your name in B3, role in D3 and bank nickname in F3. Paste each CSV including its header below the previous one from A10 as values. One CSV line per row in column A or separate columns work. For several banks add a BANK:Nickname row before each bank header. Avoid formulas. Tick **B5** for Preview, wait for the summary in A7, check it, then tick **D5** to save. Watch A7 for success or an error. Match transactions and refresh as above. Repeat with the next month. This path still needs the bound edit trigger. If your administrator disables scripts, contact them.
