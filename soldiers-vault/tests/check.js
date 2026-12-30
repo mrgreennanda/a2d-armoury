@@ -208,7 +208,9 @@ for(const monthly of [false,true]){
  }
  const start=script.indexOf('const reviewPrompt=')
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
- const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
+ const hints=vm.runInNewContext(source+'\nhints_',{})
+ const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints,types:[],cats:[],assets:[]}},{timeout:1000})
+ for(const [code,name] of Object.entries(hints))assert.ok(formats[0].includes(code+' = '+name),code)
  assert.equal(formats.length,4)
  for(const word of ['CCBILL','GROOM','CARDPAID','CRED alone'])assert.ok(vm.runInNewContext(chunk+';guides[0]',{cfg:{hints:{},types:[],cats:[],assets:[]}}).includes(word))
  assert.ok(formats[1].includes('Balance Additions'))
@@ -355,3 +357,59 @@ vm.runInNewContext(source+'\n'+`
  assert.equal(merchant_(match('UPI/CRED')),'')
  console.log('PASS: bank expense hints, suggestions, refunds and duplicate protection')
 `,{assert,console})
+
+// Run the full catalogue through the actual bank CSV parser and annual projection.
+vm.runInNewContext(source+'\n'+`
+ const route=routes_([]),d={route,loans:[]}
+ const match=(m,h='',credit=false,state=d)=>propose_(['01-01-2026','Demo Bank',m,credit?0:100,credit?100:0,0,h,'','','Review',''],state)
+ assert.equal(expenseCatalogue_.length,78)
+ assert.equal(Object.keys(route).filter(k=>route[k]>=44).length,78)
+ const batch=['Date,Transaction Remarks,Debit,Credit,Balance,Hint']
+ for(const [code,name,row,parent,kind,high,review,services] of expenseCatalogue_){
+  assert.equal(hints_[code],name)
+  assert.equal(route[name],row)
+  assert.equal(behaviourFor_(name,d),kind)
+  assert.equal(accountList_(route,'out').filter(k=>k===name).length,1)
+  assert.ok(!accountList_(route,'in').includes(name))
+  batch.push(['01-01-2026','Purchase '+code,100,'',10000-batch.length*100,code].join(','))
+  const r=match('Purchase',code)
+  assert.equal(r[7],name,code)
+  assert.equal(r[9],'Auto')
+  assert.equal(project_([r],[],[],route).out['2026-01'][row],100)
+  assert.notEqual(match('Incoming',code,true)[7],name)
+  for(const [words,auto] of [[high,true],[review,false]])if(words)for(const word of words.split('|')){
+   const result=match(word)
+   assert.equal(result[10],name,word)
+   assert.equal(result[9],auto?'Auto':'Review',word)
+  }
+  if(services)for(const service of services)assert.equal(match('AUTOPAY '+service)[7],name,service)
+ }
+ const setup={...p,banks:[{name:'Demo Bank',csv:batch.join(String.fromCharCode(10))}],loan:'',types:[],inv:'',cats:[],selectedPeople:[],peopleCsv:''}
+ const parsed=parse_(setup)
+ assert.equal(parsed.banks.length,78)
+ const imported=records_(parsed,'Demo')
+ imported.forEach((r,i)=>assert.equal(r[7],expenseCatalogue_[i][1],r[2]))
+ const old={name:p.name,role:p.role,count:imported.length,out:project_(imported,[],[],route).out,...setupRange_(setup,parsed,imported)}
+ const second=batch.map((line,i)=>i?['01-02-2026','Purchase '+i,10,'',2200-i*10,expenseCatalogue_[i-1][0]].join(','):line)
+ const month=monthlyBuild_(old,nextMonth_(p.period),{period:'2026-02',banks:[{name:'Demo Bank',csv:second.join(String.fromCharCode(10))}],loan:'',inv:'',peopleCsv:'',peopleFile:''})
+ assert.equal(month.rows.length,78)
+ assert.equal(month.pending,0)
+ month.rows.forEach((r,i)=>assert.equal(r[7],expenseCatalogue_[i][1],r[2]))
+ for(const [code,type] of [['EMI:EDU','Education loan'],['EMI:GOLD','Gold loan'],['EMI:OTHER','Other loan']]){
+  const loan=['','ID1234','Example',type,0,0,0,0,0,100]
+  const state={route:routes_([loan]),loans:[loan]}
+  assert.equal(hints_[code],type)
+  assert.equal(match('Payment',code,false,state)[7],'Pay Example [ID1234]')
+  assert.equal(match('Payment',code,false,{...state,loans:[loan,loan]})[7],'')
+  assert.equal(match('Payment',code,false,d)[7],'')
+ }
+ assert.equal(match('FAMILY','FAM',true)[7],'Family received')
+ assert.equal(match('AIRTEL BROADBAND')[7],'Utilities • Broadband')
+ assert.equal(match('NACH LIC OF INDIA')[7],'Insurance')
+ assert.equal(match('HOTEL STAY')[7],'Travel • Accommodation')
+ assert.equal(match('SCHOOL FEES FASTAG')[7],'')
+ assert.equal(match('Unknown UPI')[10],'')
+ assert.equal(match('FASTAG','',false,{...d,extra:{Custom:{word:'FASTAG'}}})[7],'Custom')
+ assert.equal(match('CRED','CARDPAID')[7],'Card settlement (purchases already recorded)')
+ console.log('PASS: all 78 expenses, CSV import, keywords, subscriptions, annual rows and EMI hints')
+`,{Utilities,p,console,assert},{timeout:5000})
