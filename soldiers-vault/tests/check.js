@@ -190,10 +190,28 @@ for(const monthly of [false,true]){
  assert.equal(script.includes('applyReview(payload);'),true)
  assert.equal(script.includes('const applyReview=inlineVault('),true)
  assert.equal(script.includes('position:fixed;inset:0;overflow:auto;background:white'),false)
+
+ if(!monthly){
+  const render=script.slice(script.indexOf('function renderPeriod()'),script.indexOf('el("mode").onchange'))
+  const items={},el=id=>items[id]??={querySelectorAll:()=>[],replaceChildren:()=>{prompts.length=0}}
+  const prompts=[],add=(_,tag)=>{const item={};if(tag==='textarea')prompts.push(item);return item}
+  const calendar=['09','10','11'].map(m=>({key:'2026-'+m,month:m+'-2026',end:(m==='10'?'31':'30')+'-'+m+'-2026'}))
+  const cfg={sets:calendar.map(()=>[get('bank'),get('loan'),get('investments'),get('personal')]),names:['Bank','Loan','Investment','Personal'],types:[],hints:{},assets:[]}
+  const draw=vm.runInNewContext(render+';renderPeriod',{calendar,cfg,p:{},el,add,URL:{createObjectURL:()=>''},Blob:class{}})
+  el('mode').value='custom';el('from').value='2026-09';el('to').value='2026-10';draw()
+  assert.equal(prompts.length,4)
+  assert.ok(prompts.every(t=>t.value.includes('01-09-2026 through 31-10-2026')))
+  el('from').value='2026-10';draw()
+  assert.ok(prompts.every(t=>t.value.includes('01-10-2026 through 31-10-2026')&&!t.value.includes('09-2026')))
+  el('mode').value='last';draw()
+  assert.ok(prompts.every(t=>t.value.includes('01-11-2026 through 30-11-2026')))
+ }
  const start=script.indexOf('const reviewPrompt=')
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
  const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
  assert.equal(formats.length,4)
+ assert.ok(formats[1].includes('Balance Additions'))
+ assert.ok(script.includes("Selected period: 01-'+" + (monthly?'p':'first') + ".month+' through '+p.end"))
  for(const i of [0,3]){
   assert.equal(formats[i].includes('Use one running balance per person'),true)
   assert.equal(formats[i].includes(monthly?'last confirmed closing principal':'before the first statement'),true)
@@ -229,6 +247,17 @@ async function inlineChecks(monthly){
  assert.equal(el('Receivable').parentElement.style.display,'none')
  el('loan').files=[p.loan];await el('loan').onchange()
  if(!monthly)assert.equal(el('types').children[0].value,'Home loan')
+ const origLoan=p.loan
+ const gold=origLoan.split('\n')[0]+'\n01-2026,Gold1,Test,Gold loan,Demo,01-01-2026,1000,1000,9,100,100,0,0,0,920,'
+ const loanFile=el('loan'),panelLoan=(el('loanBox')||loanFile).next
+ loanFile.files=[gold];await loanFile.onchange()
+ const draft=()=>({...p,loan:gold,types:['Gold loan'],inv:'',cats:[],banks:[{name:name.value,csv:file.files[0]}]})
+ assert.throws(()=>apply(draft()),/Balance difference/)
+ const added=panelLoan.querySelectorAll('input').at(-1)
+ assert.equal(added.value,'')
+ added.value='20';added.oninput()
+ const ok=draft();apply(ok);assert.equal(parse_(ok).loans[0][14],920)
+ loanFile.files=[origLoan];await loanFile.onchange()
  const inv=el('inv'),checks=()=> (el('cats')||inv.next).querySelectorAll('input').filter(c=>c.checked).map(c=>c.value).join()
  inv.files=[p.inv];await inv.onchange()
  assert.equal(checks(),'Mutual Funds')
