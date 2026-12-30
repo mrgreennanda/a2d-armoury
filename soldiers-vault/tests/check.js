@@ -270,3 +270,15 @@ vm.runInNewContext(source+'\n'+`
  assert.equal(progressRows_(null,current)[0].state,'Review')
  console.log('PASS: monthly goals, loan balances, missing history and insurance')
 `,{console,assert},{timeout:5000})
+
+vm.runInNewContext(read('src/Code.gs')+'\n'+`
+ const h=samples_[1].split('\\n')[0]+',Balance Additions'
+ const gold=h+'\\n01-2026,GOLD1,Gold,Gold loan,Demo,01-01-2026,10000,10000,9,500,500,0,0,0,9575,,75'
+ const parseGold=loan=>parse_({...p,loan,types:['Gold loan']})
+ assert.equal(vaultPreviewFile(gold,'loan').header,h)
+ assert.equal(parseGold(gold).loans[0][14],9575)
+ assert.throws(()=>parseGold(gold.replace(',,75',',,70')),/reconcile/)
+ assert.throws(()=>parseGold(gold.replace('01-2026,GOLD','02-2026,GOLD')),/02-2026 is outside/)
+ assert.throws(()=>parseGold(gold.replace('01-01-2026','01-02-2026')),/start date/)
+ console.log('PASS: gold loan balance additions, range and start date')
+`,{Utilities,console,assert,p})
