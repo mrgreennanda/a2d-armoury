@@ -234,6 +234,7 @@ function rows_(file,i,account=''){
  const label=names_[i]+' CSV'+(account?' ('+account+')':'')
  fail_(typeof file==='string'&&file.length<=4000000,'Use a CSV under 4 MB')
  const a=Utilities.parseCsv(file.replace(/^\uFEFF/,'').trimEnd()),h=samples_[i].split('\n')[0].split(',')
+ if(i===1&&a.length&&a[0].length===17)h.push("Balance Additions")
  if(i===2&&a.length&&a[0].length===12)h.pop()
  fail_(a.length>1&&JSON.stringify(a.shift().map(x=>x.trim()))===JSON.stringify(h),'Use the exact '+label+' sample headers and include data.')
  const fields=[[2,3,4],[6,7,8,9,10,11,12,13,14,15],[6,8,9,10],[3]][i],optional=[[2,3],[6,8,12,13,15],[6,8],[]][i]
@@ -1141,7 +1142,7 @@ function vaultPreviewFile(csv,kind){
    fail_(+r[10]>=1&&+r[10]<=100,'Check ownership for '+r[1])
   }
  }
- return {rows,header:samples_[loan?1:2].split('\n')[0].split(',').slice(0,rows[0].length).join(','),categories:assets_,cash:cashType_}
+ return {rows,header:samples_[loan?1:2].split('\n')[0].split(',').concat(loan?['Balance Additions']:[]).slice(0,rows[0].length).join(','),categories:assets_,cash:cashType_}
 }
 function tangibleValue_(category,base,from,to,rate){
  const index=s=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(s))throw Error('Choose a valid valuation month.');return +s.slice(0,4)*12+(+s.slice(5))}
@@ -1935,7 +1936,7 @@ function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getShe
 
 
 // Guided updates. Keep the version marker on its own line for release checks.
-const SV_VERSION_ = '1.5.0'
+const SV_VERSION_ = '1.5.1'
 const SV_CHECKPOINT_ = 'sv.update.pending'
 function svCompare_(a,b){
  const parts=s=>{if(!/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(s))throw Error('Invalid version');return s.split('.').map(Number)}
@@ -2080,12 +2081,18 @@ function svClient_(m,compare){
 function statementData_(p,old,months,period,checks,loans,holds,funding){
  const latest=new Map(),keys=new Set(),holdingIds=new Map()
  if(p.loan)for(let r of rows_(p.loan,1)){
-  let [m,id,n,t,l,start]=r;date_("01-"+m);fail_(months.some(x=>m===x.month&&(!start||date_(start,true)<=date_(x.end))),'Check loan '+id+' for '+period.month+' and its start date.')
+  let [m,id,n,t,l,start]=r;date_("01-"+m)
+  const selected=months.find(x=>x.month===m)
+  fail_(selected,'Loan CSV • '+id+' • '+m+' is outside the selected period '+months[0].month+' to '+period.month+'.')
+  fail_(!start||date_(start,true)<=date_(selected.end),'Loan CSV • '+id+' • start date '+start+' is after '+m+'.')
+  const added=r.length===17?num_(r.pop()):0
+  fail_(!added||t==='Gold loan'&&added===cents_(added),'Check Balance Additions for gold loan '+id+' • '+m)
+  if(added)checks.push(id+' • '+m+' • ₹'+added+' added to outstanding balance. Verify against lender records. No cash payment inferred.')
   fail_(/^[\w-]{1,32}$/.test(id)&&safe_(n)&&safe_(l)&&types_.includes(t)&&!keys.has("L"+id+m),"Loan ID, lender, type or duplicate month — "+id+" "+m)
   keys.add("L"+id+m)
   for(let j=6;j<=15;j++)r[j]=num_(r[j],[6,8,12,13,15].includes(j))
-  const delta=Math.round(100*(r[7]-r[10]-r[14]))
-  fail_(delta===Math.round(100*(r[12]||0)), 'Loan CSV • '+id+' • Check Opening Principal, Principal Paid, Prepayment (M) and Closing Principal. '+(r[12]===''?'Prepayment is blank and the principal does not reconcile.':'The principal does not reconcile.'))
+  const delta=Math.round(100*(r[7]+added-r[10]-r[14]))
+  fail_(delta===Math.round(100*(r[12]||0)), 'Loan CSV • '+id+' • '+m+' • Check Opening Principal, Principal Paid, Prepayment (M) and Closing Principal. '+(r[12]===''?'Prepayment is blank and the principal does not reconcile.':'The principal does not reconcile.'))
   fail_(Math.abs(r[9]-r[10]-r[11])<.01,'Loan CSV • '+id+' • EMI Paid must equal Principal Paid plus Interest Paid.')
   if(latest.has(id))fail_(latest.get(id)[3]===t&&latest.get(id)[2]===n,"Keep loan name and type consistent for "+id)
   if(!latest.has(id)||date_("01-"+m)>date_("01-"+latest.get(id)[0]))latest.set(id,r)
