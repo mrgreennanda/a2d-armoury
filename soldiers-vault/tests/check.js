@@ -311,3 +311,13 @@ vm.runInNewContext(read('src/Code.gs')+'\n'+`
  assert.throws(()=>parseGold(gold.replace('01-01-2026','01-02-2026')),/start date/)
  console.log('PASS: gold loan balance additions, range and start date')
 `,{Utilities,console,assert,p})
+
+vm.runInNewContext(source+'\n'+`
+const sample='Ref,Closing Balance,Transaction Date,Narration,Withdrawal Amount,Deposit Amount\\nXX,550,02-01-2026,Tea,50,'
+assert.equal(rows_(sample,0)[0].join('|'),'02-01-2026|Tea|50||550|')
+assert.equal(rows_(sample.replace('02-01-2026','2026-01-02'),0)[0][0],'02-01-2026')
+assert.throws(()=>rows_(sample.replace('Ref','Debit'),0),/Multiple/)
+assert.throws(()=>rows_(sample.replace('Closing Balance','Other'),0),/Balance/)
+for(let i=0;i<5;i++)assert.ok(extractionGuide_(i).includes(samples_[i===4?2:i].split('\\n')[0]))
+console.log('PASS: mapping, ambiguity, missing columns and five guides')
+`,{Utilities,assert,console})
