@@ -210,6 +210,7 @@ for(const monthly of [false,true]){
  const chunk=script.slice(start,script.indexOf('incomplete.',start)+'incomplete.'.length+2)
  const formats=vm.runInNewContext(chunk+';formats',{cfg:{hints:{},types:[],cats:[],assets:[]}},{timeout:1000})
  assert.equal(formats.length,4)
+ for(const word of ['CCBILL','GROOM','CARDPAID','CRED alone'])assert.ok(vm.runInNewContext(chunk+';guides[0]',{cfg:{hints:{},types:[],cats:[],assets:[]}}).includes(word))
  assert.ok(formats[1].includes('Balance Additions'))
  assert.ok(script.includes("Selected period: 01-'+" + (monthly?'p':'first') + ".month+' through '+p.end"))
  for(const i of [0,3]){
@@ -335,4 +336,22 @@ vm.runInNewContext(source+'\n'+`
  assert.equal(addTypes_({'Personal Grooming':53})['Personal Grooming'],53)
  assert.equal(behaviourFor_('Credit Card Bill',{route,extra:{'Credit Card Bill':{kind:'Lifestyle'}}}),'Lifestyle')
  console.log('PASS: default bill and grooming expenses, custom overrides and card settlement')
+`,{assert,console})
+
+vm.runInNewContext(source+'\n'+`
+ const d={route:routes_([]),loans:[]}
+ const match=(memo,h='',credit=false)=>propose_(['','',memo,credit?0:100,credit?100:0,0,h,'','','Review',''],d)
+ assert.equal(match('CRED','CCBILL')[7],'Credit Card Bill')
+ assert.equal(match('CRED','CARDPAID')[7],'Card settlement (purchases already recorded)')
+ assert.equal(match('UPI','GROOM')[7],'Personal Grooming')
+ assert.equal(match('UPI/HAIR CUT')[8],'Essential')
+ assert.equal(match('BARBER SHOP')[7],'Personal Grooming')
+ assert.equal(match('SALON')[10],'Personal Grooming')
+ assert.equal(match('SALON')[7],'')
+ assert.equal(match('CREDIT CARD BILL PAYMENT')[10],'Credit Card Bill')
+ for(const memo of ['CREDIT CARD BILL PAYMENT','CRED','CRED BILL PAYMENT','PET GROOMING','SALON PRODUCTS'])assert.equal(match(memo)[7],'')
+ assert.equal(match('CRED','CCBILL',true)[7],'')
+ assert.equal(match('REFUND','GROOM',true)[10],'Check original payment / refund')
+ assert.equal(merchant_(match('UPI/CRED')),'')
+ console.log('PASS: bank expense hints, suggestions, refunds and duplicate protection')
 `,{assert,console})
