@@ -321,3 +321,18 @@ assert.throws(()=>rows_(sample.replace('Closing Balance','Other'),0),/Balance/)
 for(let i=0;i<5;i++)assert.ok(extractionGuide_(i).includes(samples_[i===4?2:i].split('\\n')[0]))
 console.log('PASS: mapping, ambiguity, missing columns and five guides')
 `,{Utilities,assert,console})
+
+vm.runInNewContext(source+'\n'+`
+ const route=routes_([])
+ for(const [name,kind] of [['Credit Card Bill','Obligation'],['Personal Grooming','Essential']]){
+  assert.equal(route[name],56)
+  assert.equal(behaviourFor_(name,{route}),kind)
+  assert.equal(accountList_(route,'out').filter(x=>x===name).length,1)
+  assert.ok(!accountList_(route,'in').includes(name))
+  assert.equal(expenseMap_[name].parent,'Other expenses')
+ }
+ assert.equal(route['Card settlement (purchases already recorded)'],0)
+ assert.equal(addTypes_({'Personal Grooming':53})['Personal Grooming'],53)
+ assert.equal(behaviourFor_('Credit Card Bill',{route,extra:{'Credit Card Bill':{kind:'Lifestyle'}}}),'Lifestyle')
+ console.log('PASS: default bill and grooming expenses, custom overrides and card settlement')
+`,{assert,console})
