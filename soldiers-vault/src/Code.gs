@@ -696,6 +696,8 @@ const spendingTypes_=[
 ]
 const expenseMap_=Object.create(null)
 for(const [row,parent,kind,...items] of spendingTypes_)for(const item of items)expenseMap_[parent+' • '+item]={row,parent,kind}
+expenseMap_['Credit Card Bill']={row:56,parent:'Other expenses',kind:'Obligation'}
+expenseMap_['Personal Grooming']={row:56,parent:'Other expenses',kind:'Essential'}
 function addTypes_(route){
  const names=new Set(Object.keys(route).map(k=>k.toLowerCase()))
  for(const [k,v] of Object.entries(expenseMap_))if(!names.has(k.toLowerCase()))route[k]=v.row
@@ -2020,7 +2022,7 @@ function vaultNavigate(action,key){const b=SpreadsheetApp.getActive(),s=b.getShe
 
 
 // Guided updates. Keep the version marker on its own line for release checks.
-const SV_VERSION_ = '1.6.0'
+const SV_VERSION_ = '1.6.1'
 const SV_CHECKPOINT_ = 'sv.update.pending'
 function svCompare_(a,b){
  const parts=s=>{if(!/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(s))throw Error('Invalid version');return s.split('.').map(Number)}
